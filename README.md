@@ -1,6 +1,6 @@
 # live-screen
 
-An MCP server that lets Codex (or any MCP agent) watch your screen.
+An MCP server that lets Codex (or any MCP agent) watch and control your screen.
 
 ## Add it to Codex
 
@@ -18,6 +18,24 @@ Remove it with `codex mcp remove live-screen`.
 | --- | --- |
 | `see_screen` | Get the current screen. Pass the last version as `since` to wait for a change. |
 | `zoom_screen` | View part of the screen at full resolution to read small text. |
+
+### Control (off by default)
+
+Add `--env LIVE_SCREEN_CONTROL=1` to the command above to enable these:
+
+| Tool | Use |
+| --- | --- |
+| `click` | Left, middle or right click, once or more. |
+| `move_pointer` | Move without clicking, for hover menus. |
+| `scroll` | Scroll up or down at a point. |
+
+**To stop the agent, move your mouse or press any key while it is acting.**
+Between actions, press Escape. It stays paused until you click the badge in the
+bottom right of the screen. Input injected by remote desktop tools may not count
+as yours.
+
+Your agent decides whether to ask before each action, so check its approval
+settings. live-screen does not add its own prompt.
 
 ## How it works
 

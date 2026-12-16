@@ -55,6 +55,14 @@ def mss_grabber(monitor: int = 1) -> Callable[[], Image.Image]:
     return grab
 
 
+def monitor_bounds(monitor: int = 1) -> tuple[int, int, int, int]:
+    with mss.MSS() as session:
+        if not 1 <= monitor < len(session.monitors):
+            raise ValueError(f"Monitor {monitor} not found")
+        area = session.monitors[monitor]
+        return area["left"], area["top"], area["width"], area["height"]
+
+
 @dataclass(frozen=True)
 class Frame:
     image: Image.Image

@@ -1,12 +1,16 @@
 """MCP server that lets an agent watch the screen."""
 
 import os
+import time
+from collections.abc import Callable
 
 import anyio.to_thread
 from mcp.server.fastmcp import FastMCP, Image
+from mcp.types import ToolAnnotations
 
+from .control import Control
 from .guard import Guard
-from .screen import Frame, LiveScreen, crop, jpeg, mss_grabber
+from .screen import Frame, LiveScreen, crop, jpeg, monitor_bounds, mss_grabber
 
 MONITOR = int(os.environ.get("LIVE_SCREEN_MONITOR", "1"))
 
@@ -28,7 +32,7 @@ def look(since: int = 0, timeout: float = 5) -> Frame | None:
     return screen.read(since, timeout)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 async def see_screen(since: int = 0, timeout: float = 5) -> list:
     """Look at the user's screen right now.
 
@@ -44,7 +48,7 @@ async def see_screen(since: int = 0, timeout: float = 5) -> list:
     return [f"Screen version {frame.version}", Image(data=data, format="jpeg")]
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 async def zoom_screen(x: int, y: int, width: int, height: int) -> list:
     """Read small text by viewing part of the current screen at full resolution.
 
@@ -57,5 +61,64 @@ async def zoom_screen(x: int, y: int, width: int, height: int) -> list:
     return [f"Screen version {frame.version}", Image(data=data, format="jpeg")]
 
 
+def act(action: Callable[[Control, Callable[[], None]], None]) -> list:
+    """Run one guarded action and return the screen it led to."""
+    look()
+    with guard.action() as check:
+        before = look().version
+        control = Control(monitor_bounds(MONITOR))
+        try:
+            action(control, check)
+        finally:
+            control.close()
+        after = look(since=before, timeout=1)
+        if after:
+            time.sleep(0.15)  # let menus and pages finish drawing
+        result = look()
+    note = "The screen changed." if after else "No visible change. Do not assume it worked."
+    data = jpeg(result.image, 1280)
+    return [f"{note} Screen version {result.version}", Image(data=data, format="jpeg")]
+
+
+async def move_pointer(x: float, y: float) -> list:
+    """Move the pointer, for example to open a hover menu.
+
+    Coordinates are 0-1000 across and down the screen, from the top left.
+    """
+    return await anyio.to_thread.run_sync(act, lambda c, check: c.move(x, y, check))
+
+
+async def click(x: float, y: float, button: str = "left", count: int = 1) -> list:
+    """Click on the screen. Look first, and check the returned screen afterwards.
+
+    Coordinates are 0-1000 across and down the screen, from the top left.
+    Use count=2 to double-click. Buttons are left, middle and right. Ask the
+    user before buying, sending, deleting or agreeing to anything.
+    """
+    return await anyio.to_thread.run_sync(
+        act, lambda c, check: c.click(x, y, check, button, count)
+    )
+
+
+async def scroll(x: float, y: float, amount: int) -> list:
+    """Scroll at a point. Positive amounts scroll down, negative up (1-30 notches).
+
+    Coordinates are 0-1000 across and down the screen, from the top left.
+    """
+    return await anyio.to_thread.run_sync(
+        act, lambda c, check: c.scroll(x, y, amount, check)
+    )
+
+
+def enable_control() -> None:
+    harmless = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
+    risky = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+    mcp.add_tool(move_pointer, annotations=harmless)
+    mcp.add_tool(scroll, annotations=harmless)
+    mcp.add_tool(click, annotations=risky)
+
+
 def main() -> None:
+    if os.environ.get("LIVE_SCREEN_CONTROL") == "1":
+        enable_control()
     mcp.run()
