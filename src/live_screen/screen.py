@@ -1,0 +1,147 @@
+"""Continuous screen capture that keeps only the newest frame."""
+
+import io
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import mss
+from PIL import Image, ImageChops
+
+THUMB = (320, 180)
+PIXEL_DELTA = 12  # brightness change that makes a thumbnail cell "changed"
+MIN_CELLS = 8  # fewer changed cells than this is noise, e.g. a blinking caret
+
+
+def thumbnail(image: Image.Image) -> Image.Image:
+    return image.convert("L").resize(THUMB)
+
+
+def changed(before: Image.Image, after: Image.Image) -> bool:
+    histogram = ImageChops.difference(before, after).histogram()
+    return sum(histogram[PIXEL_DELTA + 1 :]) >= MIN_CELLS
+
+
+def jpeg(image: Image.Image, max_side: int, quality: int = 80) -> bytes:
+    image = image.copy()
+    image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+def crop(image: Image.Image, x: int, y: int, width: int, height: int) -> Image.Image:
+    """Crop using 0-1000 coordinates, so callers need not know the resolution."""
+    if not (0 <= x < 1000 and 0 <= y < 1000 and width > 0 and height > 0):
+        raise ValueError("x and y must be 0-999; width and height must be positive")
+    w, h = image.size
+    left, top = x * w // 1000, y * h // 1000
+    right = max(left + 1, min(1000, x + width) * w // 1000)
+    bottom = max(top + 1, min(1000, y + height) * h // 1000)
+    return image.crop((left, top, right, bottom))
+
+
+def mss_grabber(monitor: int = 1) -> Callable[[], Image.Image]:
+    """Build a grabber. Call this on the thread that will use it."""
+    session = mss.mss()
+    if not 1 <= monitor < len(session.monitors):
+        raise ValueError(f"Monitor {monitor} not found")
+
+    def grab() -> Image.Image:
+        raw = session.grab(session.monitors[monitor])
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+    return grab
+
+
+@dataclass(frozen=True)
+class Frame:
+    image: Image.Image
+    version: int  # increases only when the screen changes meaningfully
+
+
+class LiveScreen:
+    """Captures while in use and stops after `idle` seconds without a request."""
+
+    def __init__(
+        self,
+        make_grabber: Callable[[], Callable[[], Image.Image]] = mss_grabber,
+        fps: float = 10,
+        idle: float = 30,
+    ):
+        self._make_grabber = make_grabber
+        self._interval = 1 / fps
+        self._idle = idle
+        self._cond = threading.Condition()
+        self._running = False
+        self._waiting = 0
+        self._last_used = 0.0
+        self._image: Image.Image | None = None
+        self._grabbed_at = 0.0
+        self._baseline: Image.Image | None = None
+        self._version = 0
+        self._error: Exception | None = None
+
+    @property
+    def running(self) -> bool:
+        with self._cond:
+            return self._running
+
+    def read(self, since: int = 0, timeout: float = 5) -> Frame | None:
+        """Return a frame grabbed after this call began.
+
+        With `since`, wait for a version newer than it, or return None on timeout.
+        """
+        with self._cond:
+            called = time.monotonic()
+            self._last_used = called
+            self._error = None
+            if not self._running:
+                self._running = True
+                threading.Thread(target=self._capture, daemon=True).start()
+            self._waiting += 1
+            try:
+                ready = self._cond.wait_for(
+                    lambda: self._error
+                    or (self._grabbed_at >= called and self._version > since),
+                    timeout,
+                )
+            finally:
+                self._waiting -= 1
+                self._last_used = time.monotonic()
+            if self._error:
+                raise RuntimeError(f"Screen capture failed: {self._error}")
+            if not ready:
+                if self._grabbed_at < called:
+                    raise RuntimeError("Screen capture timed out")
+                return None
+            return Frame(self._image, self._version)
+
+    def _capture(self) -> None:
+        try:
+            grab = self._make_grabber()
+            while True:
+                started = time.monotonic()
+                image = grab()
+                small = thumbnail(image)
+                with self._cond:
+                    # Compare with the last *version*, so slow changes add up.
+                    if self._baseline is None or changed(self._baseline, small):
+                        self._baseline = small
+                        self._version += 1
+                    self._image, self._grabbed_at = image, started
+                    self._cond.notify_all()
+                    if (
+                        not self._waiting
+                        and time.monotonic() - self._last_used > self._idle
+                    ):
+                        self._running = False
+                        self._image = None
+                        return
+                time.sleep(max(0, self._interval - (time.monotonic() - started)))
+        except Exception as error:
+            with self._cond:
+                self._error = error
+                self._running = False
+                self._cond.notify_all()

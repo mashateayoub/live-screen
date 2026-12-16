@@ -1,0 +1,111 @@
+import threading
+import time
+
+import pytest
+from PIL import Image, ImageDraw
+
+from live_screen.screen import LiveScreen, changed, crop, thumbnail
+
+
+class FakeScreen:
+    def __init__(self):
+        self.image = Image.new("RGB", (1920, 1080), "white")
+        self.grabs = 0
+
+    def make(self):
+        def grab():
+            self.grabs += 1
+            return self.image.copy()
+
+        return grab
+
+    def draw(self, box, color="black"):
+        image = self.image.copy()
+        ImageDraw.Draw(image).rectangle(box, fill=color)
+        self.image = image
+
+
+@pytest.fixture
+def fake():
+    return FakeScreen()
+
+
+@pytest.fixture
+def live(fake):
+    return LiveScreen(fake.make, fps=100, idle=0.2)
+
+
+def test_caret_is_noise_but_a_word_is_a_change(fake):
+    blank = thumbnail(fake.image)
+    fake.draw((600, 500, 601, 516))
+    assert not changed(blank, thumbnail(fake.image))
+    fake.draw((600, 500, 660, 516))
+    assert changed(blank, thumbnail(fake.image))
+
+
+def test_read_returns_what_is_on_screen_now(fake, live):
+    live.read()
+    fake.draw((0, 0, 1919, 1079), "red")
+    assert live.read().image.getpixel((5, 5)) == (255, 0, 0)
+
+
+def test_small_change_updates_image_without_a_new_version(fake, live):
+    first = live.read()
+    fake.draw((600, 500, 601, 516))
+    second = live.read()
+    assert second.version == first.version
+    assert second.image.getpixel((600, 505)) == (0, 0, 0)
+
+
+def test_small_changes_accumulate(fake, live):
+    version = live.read().version
+    for x in range(600, 700, 4):
+        fake.draw((x, 500, x + 1, 516))
+        live.read()
+    assert live.read().version > version
+
+
+def test_waits_for_change_and_times_out_without_one(fake, live):
+    version = live.read().version
+    assert live.read(since=version, timeout=0.1) is None
+    threading.Timer(0.1, fake.draw, [(0, 0, 900, 900)]).start()
+    assert live.read(since=version, timeout=2).version == version + 1
+
+
+def test_stops_when_idle_and_restarts_fresh(fake, live):
+    live.read()
+    time.sleep(0.4)
+    assert not live.running
+    grabs = fake.grabs
+    time.sleep(0.1)
+    assert fake.grabs == grabs
+    fake.draw((0, 0, 1919, 1079), "blue")
+    assert live.read().image.getpixel((5, 5)) == (0, 0, 255)
+
+
+def test_waiting_longer_than_idle_keeps_capturing(fake, live):
+    version = live.read().version
+    threading.Timer(0.5, fake.draw, [(0, 0, 900, 900)]).start()
+    assert live.read(since=version, timeout=2) is not None
+
+
+def test_capture_errors_reach_the_caller_and_can_recover(fake):
+    fail = [True]
+
+    def make():
+        if fail[0]:
+            raise OSError("no display")
+        return fake.make()
+
+    live = LiveScreen(make)
+    with pytest.raises(RuntimeError, match="no display"):
+        live.read()
+    fail[0] = False
+    assert live.read().version == 1
+
+
+def test_crop_uses_relative_coordinates(fake):
+    assert crop(fake.image, 500, 0, 500, 1000).size == (960, 1080)
+    assert crop(fake.image, 900, 900, 500, 500).size == (192, 108)
+    with pytest.raises(ValueError):
+        crop(fake.image, 1000, 0, 10, 10)
