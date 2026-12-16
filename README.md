@@ -33,7 +33,8 @@ Add `--env LIVE_SCREEN_CONTROL=1` to the command above to enable these:
 
 **To stop the agent, move your mouse or press any key while it is acting.**
 Between actions, press Escape. It stays paused until you click the badge in the
-bottom right of the screen. Input injected by remote desktop tools may not count
+bottom right of the screen. Try it without an agent:
+`uv run python tests/try_stop.py`. Input injected by remote desktop tools may not count
 as yours.
 
 Your agent decides whether to ask before each action, so check its approval
