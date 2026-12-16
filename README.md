@@ -28,6 +28,8 @@ Add `--env LIVE_SCREEN_CONTROL=1` to the command above to enable these:
 | `click` | Left, middle or right click, once or more. |
 | `move_pointer` | Move without clicking, for hover menus. |
 | `scroll` | Scroll up or down at a point. |
+| `type_text` | Type into the focused field. A newline presses Enter. |
+| `press_keys` | Press a key or shortcut, such as `ctrl+l`. |
 
 **To stop the agent, move your mouse or press any key while it is acting.**
 Between actions, press Escape. It stays paused until you click the badge in the

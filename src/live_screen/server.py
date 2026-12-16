@@ -110,12 +110,27 @@ async def scroll(x: float, y: float, amount: int) -> list:
     )
 
 
+async def type_text(text: str) -> list:
+    """Type into whatever has keyboard focus. Click the field first.
+
+    A newline presses Enter, which may submit a form or send a message. Never
+    type passwords or other secrets.
+    """
+    return await anyio.to_thread.run_sync(act, lambda c, check: c.type(text, check))
+
+
+async def press_keys(keys: str) -> list:
+    """Press one key or shortcut, such as "enter", "ctrl+l" or "ctrl+shift+t"."""
+    return await anyio.to_thread.run_sync(act, lambda c, check: c.press(keys, check))
+
+
 def enable_control() -> None:
     harmless = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
     risky = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
     mcp.add_tool(move_pointer, annotations=harmless)
     mcp.add_tool(scroll, annotations=harmless)
-    mcp.add_tool(click, annotations=risky)
+    for tool in (click, type_text, press_keys):
+        mcp.add_tool(tool, annotations=risky)
 
 
 def main() -> None:

@@ -1,14 +1,45 @@
-"""Simulated mouse input through XTEST."""
+"""Simulated mouse and keyboard input through XTEST."""
 
 import math
 import time
 from collections.abc import Callable
 
-from Xlib import X, display
+from Xlib import XK, X, display
 from Xlib.ext import xtest
 
 STEP = 1 / 120
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
+MODIFIERS = {
+    "ctrl": "Control_L",
+    "control": "Control_L",
+    "shift": "Shift_L",
+    "alt": "Alt_L",
+    "super": "Super_L",
+    "win": "Super_L",
+}
+KEYS = {
+    "enter": "Return",
+    "return": "Return",
+    "esc": "Escape",
+    "escape": "Escape",
+    "tab": "Tab",
+    "space": "space",
+    "backspace": "BackSpace",
+    "delete": "Delete",
+    "insert": "Insert",
+    "home": "Home",
+    "end": "End",
+    "pageup": "Prior",
+    "pagedown": "Next",
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+    "plus": "plus",
+    **{f"f{n}": f"F{n}" for n in range(1, 13)},
+}
+HELD = X.ShiftMask | X.ControlMask | X.Mod1Mask | X.Mod4Mask
+MAX_TEXT = 2000
 Check = Callable[[], None]
 
 
@@ -88,3 +119,120 @@ class Control:
     def _press(self, button: int) -> None:
         self._input(X.ButtonPress, button)
         self._input(X.ButtonRelease, button)
+
+    def type(self, text: str, check: Check) -> None:
+        if not 1 <= len(text) <= MAX_TEXT:
+            raise ValueError(f"text must be 1-{MAX_TEXT} characters")
+        text = text.replace("\r\n", "\n")
+        if any(not c.isprintable() and c not in "\n\t" for c in text):
+            raise ValueError("text contains control characters")
+        keys = Keyboard(self._d)
+        shift = keys.find(XK.string_to_keysym("Shift_L"))[0]
+        try:
+            for char in text:
+                check()
+                code, shifted = keys.for_char(char)
+                self._tap(code, [shift] if shifted else [])
+                time.sleep(0.008)
+        finally:
+            keys.restore()
+
+    def press(self, shortcut: str, check: Check) -> None:
+        *names, key = [part.strip() for part in shortcut.split("+")]
+        unknown = [n for n in names if n.lower() not in MODIFIERS]
+        if unknown:
+            raise ValueError(f"Unknown modifier: {unknown[0]}")
+        if key.lower() in KEYS:
+            symbol = XK.string_to_keysym(KEYS[key.lower()])
+        elif len(key) == 1:
+            # Ctrl+L means the L key. Shift must be asked for by name.
+            symbol = keysym(key.lower())
+        else:
+            raise ValueError(f"Unknown key: {key or shortcut}")
+        keys = Keyboard(self._d)
+        found = keys.find(symbol)
+        if not found:
+            raise ValueError(f"{key} is not on this keyboard layout")
+        code, shifted = found
+        wanted = {MODIFIERS[n.lower()] for n in names}
+        if shifted:
+            wanted.add("Shift_L")
+        held = [keys.find(XK.string_to_keysym(n))[0] for n in sorted(wanted)]
+        check()
+        self._tap(code, held)
+
+    def _tap(self, code: int, held: list[int]) -> None:
+        pressed = []
+        try:
+            for key in [*held, code]:
+                pressed.append(key)
+                self._input(X.KeyPress, key)
+        finally:
+            for key in reversed(pressed):
+                self._input(X.KeyRelease, key)
+
+
+def keysym(char: str) -> int:
+    if char == "\n":
+        return XK.string_to_keysym("Return")
+    if char == "\t":
+        return XK.string_to_keysym("Tab")
+    code = ord(char)
+    return code if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF else 0x1000000 | code
+
+
+class Keyboard:
+    """Finds keys on the current layout, and borrows a spare key for the rest."""
+
+    def __init__(self, d):
+        self._d = d
+        state = d.screen().root.query_pointer().mask
+        if state & HELD:
+            raise RuntimeError("A modifier key is held down. Nothing was typed.")
+        self._caps = bool(state & X.LockMask)
+        first = d.display.info.min_keycode
+        count = d.display.info.max_keycode - first + 1
+        table = [list(row) for row in d.get_keyboard_mapping(first, count)]
+        group = state >> 13 & 3
+        self._keys: dict[int, tuple[int, bool]] = {}
+        for base in {group * 2, 0}:
+            for level in (0, 1):
+                for code, row in enumerate(table, first):
+                    if base + level < len(row) and row[base + level]:
+                        place = (code, bool(level))
+                        if base == group * 2:
+                            self._keys.setdefault(row[base + level], place)
+                        elif not any(row[group * 2 : group * 2 + 2]):
+                            # Keys such as Enter exist only in the first group.
+                            self._keys.setdefault(row[base + level], place)
+        self._spare = next(
+            (c for c, row in reversed([*enumerate(table, first)]) if not any(row)), None
+        )
+        self._borrowed: int | None = None
+
+    def find(self, symbol: int) -> tuple[int, bool] | None:
+        return self._keys.get(symbol)
+
+    def for_char(self, char: str) -> tuple[int, bool]:
+        if found := self.find(keysym(char)):
+            code, shifted = found
+            return code, shifted ^ (self._caps and char.isalpha())
+        if self._spare is None:
+            raise RuntimeError(f"Cannot type {char!r} on this keyboard layout")
+        if self._borrowed != keysym(char):
+            self._borrow(keysym(char))
+        return self._spare, False
+
+    def _borrow(self, symbol: int) -> None:
+        # Apps reload the layout when it changes. Changing it again too soon
+        # would make them read the next character for the previous key press.
+        time.sleep(0.05)
+        self._d.change_keyboard_mapping(self._spare, [[symbol, symbol]])
+        self._d.sync()
+        self._borrowed = symbol
+        time.sleep(0.05)
+
+    def restore(self) -> None:
+        if self._borrowed is not None:
+            self._borrow(0)
+            self._borrowed = None
