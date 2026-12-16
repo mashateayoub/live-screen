@@ -44,7 +44,7 @@ def crop(image: Image.Image, x: int, y: int, width: int, height: int) -> Image.I
 
 def mss_grabber(monitor: int = 1) -> Callable[[], Image.Image]:
     """Build a grabber. Call this on the thread that will use it."""
-    session = mss.mss()
+    session = mss.MSS()
     if not 1 <= monitor < len(session.monitors):
         raise ValueError(f"Monitor {monitor} not found")
 
@@ -88,6 +88,17 @@ class LiveScreen:
         with self._cond:
             return self._running
 
+    def start(self) -> None:
+        with self._cond:
+            self._start()
+
+    def _start(self) -> None:
+        self._last_used = time.monotonic()
+        if not self._running:
+            self._running = True
+            self._error = None
+            threading.Thread(target=self._capture, daemon=True).start()
+
     def read(self, since: int = 0, timeout: float = 5) -> Frame | None:
         """Return a frame grabbed after this call began.
 
@@ -95,11 +106,7 @@ class LiveScreen:
         """
         with self._cond:
             called = time.monotonic()
-            self._last_used = called
-            self._error = None
-            if not self._running:
-                self._running = True
-                threading.Thread(target=self._capture, daemon=True).start()
+            self._start()
             self._waiting += 1
             try:
                 ready = self._cond.wait_for(

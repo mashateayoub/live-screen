@@ -28,8 +28,8 @@ does not count. Capture starts on the first request and stops after 30 idle seco
 ## Privacy
 
 Nothing is written to disk. Each image a tool returns goes to your agent's model
-provider, including anything private that is visible. There is no app exclusion
-or sharing indicator yet.
+provider, including anything private that is visible. A badge in the bottom right of
+the screen shows when capture is on. There is no app exclusion yet.
 
 ## Limits
 
