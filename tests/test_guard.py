@@ -152,3 +152,11 @@ def test_one_action_at_a_time(x11, make_guard):
             pass
     leave.set()
     thread.join()
+
+
+def test_badge_stays_on_the_monitor_the_agent_sees(x11, make_guard):
+    guard = make_guard(area=lambda: (100, 50, 600, 400))
+    guard.show()
+    x, y = guard.badge_position
+    assert 100 <= x and x + 300 <= 700
+    assert 50 <= y and y + 28 <= 450

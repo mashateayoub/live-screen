@@ -31,6 +31,8 @@ RAW_EVENTS = (
     xinput.RawKeyPressMask | xinput.RawButtonPressMask | xinput.RawMotionMask
 )
 
+Area = tuple[int, int, int, int]  # left, top, width, height
+
 
 class Paused(Exception):
     """The user has control."""
@@ -45,9 +47,11 @@ class Guard:
         self,
         watching: Callable[[], bool] = lambda: False,
         simulated: Callable[[str], bool] = is_xtest,
+        area: Callable[[], Area] | None = None,
     ):
         self._watching = watching
         self._simulated = simulated
+        self._area = area
         self._cond = threading.Condition()
         self._started = False
         self._closed = False
@@ -156,7 +160,7 @@ class Guard:
         )
         root.xinput_select_events([(xinput.AllDevices, RAW_EVENTS)])
         escape = d.keysym_to_keycode(0xFF1B)
-        badge = Badge(d)
+        badge = Badge(d, self._area() if self._area else None)
         self.badge_position = badge.position
         ignored = self._ignored_devices(d)
         while not self._closed:
@@ -218,12 +222,18 @@ class Guard:
 class Badge:
     """A small always-on-top label. Clicks pass through unless it says paused."""
 
-    def __init__(self, d):
+    def __init__(self, d, area: Area | None = None):
         self._d = d
         screen = d.screen()
+        left, top, width, height = area or (
+            0,
+            0,
+            screen.width_in_pixels,
+            screen.height_in_pixels,
+        )
         self.position = (
-            screen.width_in_pixels - SIZE[0] - 16,
-            screen.height_in_pixels - SIZE[1] - MARGIN,
+            left + width - SIZE[0] - 16,
+            top + height - SIZE[1] - MARGIN,
         )
         self._state = IDLE
         self._window = screen.root.create_window(

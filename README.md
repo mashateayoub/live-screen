@@ -54,8 +54,9 @@ the screen shows when capture is on. There is no app exclusion yet.
 
 ## Limits
 
-Tested on X11. Wayland needs a PipeWire/portal grabber. One monitor at a time:
-set `LIVE_SCREEN_MONITOR` (default `1`).
+Tested on X11. Wayland needs a PipeWire/portal grabber. The agent sees one
+monitor: the first by default. To use the second, add `--env LIVE_SCREEN_MONITOR=2`
+to the setup command. Apps on other monitors are invisible to it.
 
 ## Develop
 

@@ -10,7 +10,6 @@ from Xlib import X, display
 
 from live_screen.control import Control
 from live_screen.guard import PAUSED, Guard, Paused
-from live_screen.screen import monitor_bounds
 
 TEXT = "The agent is typing this. Move your mouse to stop it. "
 TITLE = "live-screen stop test"
@@ -33,8 +32,9 @@ def main():
     )
     d = display.Display()
     guard = Guard()
-    left, top, width, height = monitor_bounds()
-    control = Control((left, top, width, height))
+    # Cover every monitor, because the window can open on any of them.
+    root = d.screen().root.get_geometry()
+    control = Control((0, 0, root.width, root.height))
     try:
         time.sleep(1.5)
         window = find(d.screen().root, TITLE)
@@ -42,8 +42,8 @@ def main():
             raise SystemExit("The test window did not open.")
         area = window.get_geometry()
         spot = d.screen().root.translate_coords(window, 0, 0)
-        x = (spot.x + area.width / 2 - left) * 1000 / width
-        y = (spot.y + area.height / 2 - top) * 1000 / height
+        x = (spot.x + area.width / 2) * 1000 / root.width
+        y = (spot.y + area.height / 2) * 1000 / root.height
         try:
             with guard.action() as check:
                 control.click(x, y, check)

@@ -25,7 +25,9 @@ mcp = FastMCP(
     ),
 )
 screen = LiveScreen(lambda: mss_grabber(MONITOR))
-guard = Guard(watching=lambda: screen.running)
+guard = Guard(
+    watching=lambda: screen.running, area=lambda: monitor_bounds(MONITOR)
+)
 
 
 def look(since: int = 0, timeout: float = 5) -> Frame | None:
