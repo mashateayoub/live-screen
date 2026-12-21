@@ -7,6 +7,8 @@ from collections.abc import Callable
 from Xlib import XK, X, display
 from Xlib.ext import xtest
 
+from live_screen import windows
+
 STEP = 1 / 120
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
 MODIFIERS = {
@@ -169,6 +171,12 @@ class Control:
         held = [keys.find(XK.string_to_keysym(n))[0] for n in sorted(wanted)]
         check()
         self._tap(code, held)
+
+    def focus(self, name: str, check: Check) -> None:
+        window = windows.find(windows.list_windows(self._d), name)
+        check()
+        windows.raise_window(self._d, window)
+        time.sleep(0.4)  # let the window manager animate it back
 
     def _tap(self, code: int, held: list[int]) -> None:
         pressed = []
