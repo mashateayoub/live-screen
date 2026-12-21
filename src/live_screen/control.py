@@ -16,6 +16,8 @@ MODIFIERS = {
     "alt": "Alt_L",
     "super": "Super_L",
     "win": "Super_L",
+    "cmd": "Super_L",
+    "meta": "Super_L",
 }
 KEYS = {
     "enter": "Return",
@@ -139,16 +141,23 @@ class Control:
 
     def press(self, shortcut: str, check: Check) -> None:
         *names, key = [part.strip() for part in shortcut.split("+")]
+        if not names and key.lower() in MODIFIERS:
+            names, key = [], MODIFIERS[key.lower()]  # a lone Super or Ctrl tap
         unknown = [n for n in names if n.lower() not in MODIFIERS]
         if unknown:
             raise ValueError(f"Unknown modifier: {unknown[0]}")
-        if key.lower() in KEYS:
+        if key in MODIFIERS.values():
+            symbol = XK.string_to_keysym(key)
+        elif key.lower() in KEYS:
             symbol = XK.string_to_keysym(KEYS[key.lower()])
         elif len(key) == 1:
             # Ctrl+L means the L key. Shift must be asked for by name.
             symbol = keysym(key.lower())
         else:
-            raise ValueError(f"Unknown key: {key or shortcut}")
+            raise ValueError(
+                f"Unknown key: {key or shortcut}. Use names such as enter, esc, tab, "
+                "up, f5, or a single character, with ctrl, shift, alt or super joined by +."
+            )
         keys = Keyboard(self._d)
         found = keys.find(symbol)
         if not found:

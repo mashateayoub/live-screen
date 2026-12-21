@@ -143,6 +143,8 @@ def test_taking_over_stops_mid_text_and_releases_keys(control, field, text):
         ("enter", XK.XK_Return, 0),
         ("alt+f4", XK.XK_F4, X.Mod1Mask),
         ("ctrl+plus", XK.XK_plus, X.ControlMask | X.ShiftMask),
+        ("super", XK.XK_Super_L, 0),
+        ("cmd+space", XK.XK_space, X.Mod4Mask),
     ],
 )
 def test_shortcuts(control, field, keys, symbol, state):

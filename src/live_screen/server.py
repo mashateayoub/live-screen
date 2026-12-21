@@ -125,7 +125,12 @@ async def type_text(text: str) -> list:
 
 
 async def press_keys(keys: str) -> list:
-    """Press one key or shortcut, such as "enter", "ctrl+l" or "ctrl+shift+t"."""
+    """Press one key or shortcut, such as "enter", "ctrl+l", "ctrl+shift+t" or "super".
+
+    Super is the Windows key. To open an app, look for it on screen first, or try
+    "alt+f2" and check the screen. If nothing visible happens, don't try other shortcuts
+    at random: look again, or tell the user.
+    """
     return await anyio.to_thread.run_sync(act, lambda c, check: c.press(keys, check))
 
 
