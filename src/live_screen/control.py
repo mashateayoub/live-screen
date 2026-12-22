@@ -94,18 +94,20 @@ class Control:
         if self._privacy.crosses(self._d, (start.root_x, start.root_y), (end_x, end_y)):
             raise Private(HIDDEN)  # the target, or anything on the way there
         dx, dy = end_x - start.root_x, end_y - start.root_y
+        leaving = self._privacy.covers(self._d, start.root_x, start.root_y)
         duration = glide_time(math.hypot(dx, dy)) if dx or dy else 0
         began = time.monotonic()
         while (elapsed := time.monotonic() - began) < duration:
             check()
             part = ease(elapsed / duration)
-            self._input(
-                X.MotionNotify,
-                x=start.root_x + round(dx * part),
-                y=start.root_y + round(dy * part),
-            )
+            x, y = start.root_x + round(dx * part), start.root_y + round(dy * part)
+            if not leaving and self._privacy.covers(self._d, x, y):
+                raise Private(HIDDEN)  # a hidden window opened or moved onto the path
+            self._input(X.MotionNotify, x=x, y=y)
             time.sleep(STEP)
         check()
+        if not leaving and self._privacy.covers(self._d, end_x, end_y):
+            raise Private(HIDDEN)
         self._input(X.MotionNotify, x=end_x, y=end_y)
 
     def click(
@@ -119,6 +121,7 @@ class Control:
         time.sleep(0.03)  # let the target react to the pointer arriving
         for _ in range(count):
             check()
+            self._pointer_not_private()
             self._press(BUTTONS[button])
             time.sleep(0.04)
 
@@ -128,8 +131,15 @@ class Control:
         self.move(x, y, check)
         for _ in range(abs(amount)):
             check()
+            self._pointer_not_private()
             self._press(5 if amount > 0 else 4)
             time.sleep(0.015)
+
+    def _pointer_not_private(self) -> None:
+        """Windows can open or move after the move was approved; look again before each press."""
+        at = self._d.screen().root.query_pointer()
+        if self._privacy.covers(self._d, at.root_x, at.root_y):
+            raise Private(HIDDEN)
 
     def _press(self, button: int) -> None:
         self._input(X.ButtonPress, button)

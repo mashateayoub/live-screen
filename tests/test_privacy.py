@@ -209,3 +209,18 @@ def test_pointer_cannot_glide_across_a_hidden_window(x11, desktop):
             control.move(250, 300, allow)  # staying inside it is not
     finally:
         control.close()
+
+
+def test_button_events_recheck_the_pointer_after_the_move(x11, desktop, monkeypatch):
+    control = Control((0, 0, 1280, 800), Privacy(["banking"]))
+    try:
+        # A hidden window appeared under the pointer after the move was approved.
+        monkeypatch.setattr(
+            control, "move", lambda x, y, check: control._input(X.MotionNotify, x=256, y=200)
+        )
+        with pytest.raises(Private):
+            control.click(500, 400, allow)
+        with pytest.raises(Private):
+            control.scroll(500, 400, 3, allow)
+    finally:
+        control.close()
