@@ -1,0 +1,88 @@
+"""Start installed apps from their desktop entries. Never runs arbitrary commands."""
+
+import configparser
+import os
+import re
+import shlex
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class App:
+    id: str
+    name: str
+    generic: str
+    command: tuple[str, ...]
+
+
+def _folders() -> list[Path]:
+    home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    shared = os.environ.get("XDG_DATA_DIRS")
+    if not shared:  # desktops normally list the snap and flatpak folders themselves
+        shared = "/usr/local/share:/usr/share:/var/lib/snapd/desktop:/var/lib/flatpak/exports/share"
+    roots = [home, *map(Path, shared.split(":"))]
+    return [root / "applications" for root in roots]
+
+
+def installed() -> list[App]:
+    found: dict[str, App] = {}
+    for folder in _folders():
+        for path in sorted(folder.glob("**/*.desktop")):
+            app_id = path.relative_to(folder).as_posix().replace("/", "-")[:-8]
+            if app_id in found:
+                continue  # an earlier folder wins, as in the desktop spec
+            app = _read(path, app_id)
+            if app:
+                found[app_id] = app
+    return list(found.values())
+
+
+def _read(path: Path, app_id: str) -> App | None:
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read(path, encoding="utf-8")
+        entry = parser["Desktop Entry"]
+    except (configparser.Error, OSError, UnicodeDecodeError, KeyError):
+        return None
+    hidden = "true" in (entry.get("NoDisplay", "").lower(), entry.get("Hidden", "").lower())
+    if entry.get("Type") != "Application" or hidden or "Terminal" in entry and (
+        entry["Terminal"].lower() == "true"
+    ):
+        return None
+    try:
+        command = shlex.split(re.sub(r"%[a-zA-Z]", "", entry.get("Exec", "")).replace("%%", "%"))
+    except ValueError:
+        return None
+    if not command or not entry.get("Name"):
+        return None
+    return App(app_id, entry["Name"], entry.get("GenericName", ""), tuple(command))
+
+
+def find(apps: list[App], query: str) -> App:
+    query = query.strip().lower()
+    if not query:
+        raise ValueError("Say which app, for example Brave or gedit.")
+    exact = [a for a in apps if query in (a.name.lower(), a.id.lower())]
+    loose = [
+        a for a in apps if query in a.name.lower() or query in a.id.lower()
+        or query in a.generic.lower()
+    ]  # fmt: skip
+    matches = exact or loose
+    if not matches:
+        raise ValueError(f"No installed app matches {query!r}.")
+    if len(matches) > 1:
+        names = ", ".join(sorted(a.name for a in matches)[:10])
+        raise ValueError(f"More than one app matches {query!r}: {names}. Use the exact name.")
+    return matches[0]
+
+
+def launch(app: App) -> None:
+    subprocess.Popen(
+        app.command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,  # keep running if live-screen stops
+    )
