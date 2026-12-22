@@ -7,7 +7,7 @@ from collections.abc import Callable
 from Xlib import XK, X, display
 from Xlib.ext import xtest
 
-from live_screen import windows
+from live_screen import launcher, windows
 
 STEP = 1 / 120
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
@@ -177,6 +177,19 @@ class Control:
         check()
         windows.raise_window(self._d, window)
         time.sleep(0.4)  # let the window manager animate it back
+
+    def open_app(self, name: str, check: Check, wait: float = 8) -> None:
+        """Start an installed app and wait for its window to appear."""
+        app = launcher.find(launcher.installed(), name)
+        before = {w.id for w in windows.list_windows(self._d)}
+        check()
+        launcher.launch(app)
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            time.sleep(0.25)
+            if {w.id for w in windows.list_windows(self._d)} - before:
+                time.sleep(0.5)  # let it finish drawing
+                return
 
     def _tap(self, code: int, held: list[int]) -> None:
         pressed = []
