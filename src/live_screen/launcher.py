@@ -15,6 +15,7 @@ class App:
     name: str
     generic: str
     command: tuple[str, ...]
+    cwd: str | None = None
 
 
 def _folders() -> list[Path]:
@@ -28,18 +29,20 @@ def _folders() -> list[Path]:
 
 def installed() -> list[App]:
     found: dict[str, App] = {}
+    seen: set[str] = set()  # includes hidden entries, which must still hide later ones
     for folder in _folders():
         for path in sorted(folder.glob("**/*.desktop")):
             app_id = path.relative_to(folder).as_posix().replace("/", "-")[:-8]
-            if app_id in found:
+            if app_id in seen:
                 continue  # an earlier folder wins, as in the desktop spec
-            app = _read(path, app_id)
+            seen.add(app_id)
+            app = _read(path, app_id, path)
             if app:
                 found[app_id] = app
     return list(found.values())
 
 
-def _read(path: Path, app_id: str) -> App | None:
+def _read(path: Path, app_id: str, entry_path: Path | None = None) -> App | None:
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     try:
         parser.read(path, encoding="utf-8")
@@ -52,12 +55,38 @@ def _read(path: Path, app_id: str) -> App | None:
     ):
         return None
     try:
-        command = shlex.split(re.sub(r"%[a-zA-Z]", "", entry.get("Exec", "")).replace("%%", "%"))
+        words = shlex.split(entry.get("Exec", ""))
     except ValueError:
         return None
+    command = _expand(words, entry, entry_path)
     if not command or not entry.get("Name"):
         return None
-    return App(app_id, entry["Name"], entry.get("GenericName", ""), tuple(command))
+    folder = entry.get("Path")
+    cwd = folder if folder and Path(folder).is_dir() else None
+    return App(app_id, entry["Name"], entry.get("GenericName", ""), tuple(command), cwd)
+
+
+FILE_CODES = set("fFuUdDnNvm")  # files and URLs: we start the app without any
+
+
+def _expand(words: list[str], entry, entry_path: Path | None) -> list[str]:
+    """Fill in Exec field codes: %c name, %k file, %i icon; drop file arguments."""
+    out = []
+    for word in words:
+        if word == "%i":
+            if entry.get("Icon"):
+                out += ["--icon", entry["Icon"]]
+            continue
+
+        def code(match: re.Match) -> str:
+            c = match.group(1)
+            return {"%": "%", "c": entry.get("Name", ""), "k": str(entry_path or "")}.get(c, "")
+
+        text = re.sub(r"%(.)", code, word)  # one pass, so %% stays a literal %
+        only_a_dropped_code = re.fullmatch(r"%[a-zA-Z]", word) and word[1] in FILE_CODES
+        if text or not only_a_dropped_code:
+            out.append(text)
+    return out
 
 
 def find(apps: list[App], query: str) -> App:
@@ -84,5 +113,6 @@ def launch(app: App) -> None:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        cwd=app.cwd,
         start_new_session=True,  # keep running if live-screen stops
     )

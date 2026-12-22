@@ -4,12 +4,13 @@ import io
 import os
 import sys
 import threading
+import time
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import get_default_environment, stdio_client
 from PIL import Image
-from Xlib import X
+from Xlib import X, display
 
 
 def run(display, session_test, **env):
@@ -49,22 +50,31 @@ def test_action_returns_the_screen_and_honest_result(x11, tool):
 
 
 def test_click_that_works_is_reported_as_a_change(x11):
-    window = x11.screen().root.create_window(
-        320, 200, 640, 400, 0, x11.screen().root_depth,
-        background_pixel=0xFFFFFF, override_redirect=True,
-        event_mask=X.ButtonPressMask,
-    )  # fmt: skip
-    window.map()
-    x11.sync()
+    # The window lives on its own X connection: sharing one between threads is racy.
+    ready = threading.Event()
+    name = x11.display.get_display_name()
 
-    def turn_green():
-        x11.next_event()
+    def app():
+        own = display.Display(name)
+        window = own.screen().root.create_window(
+            320, 200, 640, 400, 0, own.screen().root_depth,
+            background_pixel=0xFFFFFF, override_redirect=True,
+            event_mask=X.ButtonPressMask,
+        )  # fmt: skip
+        window.map()
+        own.sync()
+        ready.set()
+        own.next_event()  # the click
         window.change_attributes(background_pixel=0x00FF00)
         window.clear_area()
-        x11.sync()
+        own.sync()
+        time.sleep(1.5)  # stay up while the server grabs the result
+        window.destroy()
+        own.close()
 
-    app = threading.Thread(target=turn_green, daemon=True)
-    app.start()
+    thread = threading.Thread(target=app, daemon=True)
+    thread.start()
+    assert ready.wait(5)
 
     async def check(session):
         result = await session.call_tool("click", {"x": 500, "y": 500})
@@ -74,7 +84,5 @@ def test_click_that_works_is_reported_as_a_change(x11):
         red, green, _ = pixels.getpixel((640, 400))
         assert green > 200 and red < 60
 
-    run(x11.display.get_display_name(), check, LIVE_SCREEN_CONTROL="1")
-    app.join(2)
-    window.destroy()
-    x11.sync()
+    run(name, check, LIVE_SCREEN_CONTROL="1")
+    thread.join(5)

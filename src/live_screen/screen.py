@@ -14,8 +14,19 @@ PIXEL_DELTA = 12  # brightness change that makes a thumbnail cell "changed"
 MIN_CELLS = 8  # fewer changed cells than this is noise, e.g. a blinking caret
 
 
-def thumbnail(image: Image.Image) -> Image.Image:
-    return image.convert("L").resize(THUMB)
+def thumbnail(image: Image.Image, ignore: tuple[int, int, int, int] | None = None) -> Image.Image:
+    """A small grey copy for spotting changes. `ignore` (left, top, width, height in
+    image pixels) is blanked, so our own badge appearing doesn't count as a change."""
+    small = image.convert("L").resize(THUMB)
+    if ignore:
+        sx, sy = THUMB[0] / image.width, THUMB[1] / image.height
+        left, top, width, height = ignore
+        box = (
+            int(left * sx) - 1, int(top * sy) - 1,
+            int((left + width) * sx) + 2, int((top + height) * sy) + 2,
+        )  # fmt: skip
+        small.paste(0, box)
+    return small
 
 
 def changed(before: Image.Image, after: Image.Image) -> bool:
@@ -77,8 +88,10 @@ class LiveScreen:
         make_grabber: Callable[[], Callable[[], Image.Image]] = mss_grabber,
         fps: float = 10,
         idle: float = 30,
+        ignore: Callable[[], tuple[int, int, int, int] | None] | None = None,
     ):
         self._make_grabber = make_grabber
+        self._ignore = ignore
         self._interval = 1 / fps
         self._idle = idle
         self._cond = threading.Condition()
@@ -139,7 +152,7 @@ class LiveScreen:
             while True:
                 started = time.monotonic()
                 image = grab()
-                small = thumbnail(image)
+                small = thumbnail(image, self._ignore() if self._ignore else None)
                 with self._cond:
                     # Compare with the last *version*, so slow changes add up.
                     if self._baseline is None or changed(self._baseline, small):

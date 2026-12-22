@@ -109,3 +109,22 @@ def test_crop_uses_relative_coordinates(fake):
     assert crop(fake.image, 900, 900, 500, 500).size == (192, 108)
     with pytest.raises(ValueError):
         crop(fake.image, 1000, 0, 10, 10)
+
+
+def test_our_badge_appearing_is_not_a_change(fake):
+    region = (1500, 960, 300, 28)  # left, top, width, height
+    before = thumbnail(fake.image, region)
+    fake.draw((1500, 960, 1800, 988), "#1f5fbf")
+    assert not changed(before, thumbnail(fake.image, region))
+    assert changed(thumbnail(Image.new("RGB", (1920, 1080), "white")), thumbnail(fake.image))
+
+
+def test_badge_does_not_bump_the_version(fake):
+    region = (1500, 960, 300, 28)
+    live = LiveScreen(fake.make, fps=100, idle=5, ignore=lambda: region)
+    first = live.read()
+    fake.draw((1500, 960, 1800, 988), "#1f5fbf")
+    time.sleep(0.1)
+    assert live.read().version == first.version
+    fake.draw((0, 0, 900, 500), "red")  # a real change still counts
+    assert live.read().version > first.version

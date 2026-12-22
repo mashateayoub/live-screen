@@ -219,22 +219,28 @@ class Guard:
                 self._paused = True
 
 
+def badge_position(area: Area) -> tuple[int, int]:
+    left, top, width, height = area
+    return left + width - SIZE[0] - 16, top + height - SIZE[1] - MARGIN
+
+
+def _corner_monitor() -> Area:
+    """The real monitor nearest the bottom right. The desktop's own corner may be empty
+    space when monitors differ in size."""
+    import mss
+
+    with mss.MSS() as session:
+        shown = [(m["left"], m["top"], m["width"], m["height"]) for m in session.monitors[1:]]
+    return max(shown, key=lambda m: (m[0] + m[2], m[1] + m[3]))
+
+
 class Badge:
     """A small always-on-top label. Clicks pass through unless it says paused."""
 
     def __init__(self, d, area: Area | None = None):
         self._d = d
         screen = d.screen()
-        left, top, width, height = area or (
-            0,
-            0,
-            screen.width_in_pixels,
-            screen.height_in_pixels,
-        )
-        self.position = (
-            left + width - SIZE[0] - 16,
-            top + height - SIZE[1] - MARGIN,
-        )
+        self.position = badge_position(area or _corner_monitor())
         self._state = IDLE
         self._window = screen.root.create_window(
             *self.position,
