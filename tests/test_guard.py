@@ -160,3 +160,27 @@ def test_badge_stays_on_the_monitor_the_agent_sees(x11, make_guard):
     x, y = guard.badge_position
     assert 100 <= x and x + 300 <= 700
     assert 50 <= y and y + 28 <= 450
+
+
+def test_badge_corner_is_on_a_real_monitor(monkeypatch):
+    import mss
+
+    from live_screen import guard
+
+    class Fake:
+        monitors = [
+            {"left": 0, "top": 0, "width": 3840, "height": 1440},  # the whole desktop
+            {"left": 0, "top": 0, "width": 1920, "height": 1440},
+            {"left": 1920, "top": 0, "width": 1920, "height": 1080},
+        ]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(mss, "MSS", Fake)
+    left, top, width, height = guard._corner_monitor()
+    x, y = guard.badge_position((left, top, width, height))
+    assert 1920 <= x and x + guard.SIZE[0] <= 3840 and y + guard.SIZE[1] <= 1080

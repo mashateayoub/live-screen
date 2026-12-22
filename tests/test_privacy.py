@@ -143,3 +143,69 @@ def test_patterns_from_environment(monkeypatch):
     assert Privacy.from_env().patterns == ["bank", "1password"]
     monkeypatch.delenv("LIVE_SCREEN_HIDE")
     assert not Privacy.from_env()
+
+
+def test_no_window_list_is_an_error_not_an_empty_desktop(x11):
+    from live_screen import windows
+
+    with pytest.raises(RuntimeError, match="window manager"):
+        windows.list_windows(x11)
+
+
+def test_frame_goes_black_and_input_is_refused_when_no_window_list(x11):
+    privacy = Privacy(["banking"])
+    image = private_grabber(lambda: white_screen, privacy, lambda: (0, 0))()()
+    assert image.getpixel((600, 350)) == (0, 0, 0)
+    control = Control((0, 0, 1280, 800), privacy)
+    try:
+        with pytest.raises(RuntimeError):
+            control.click(500, 400, allow)
+        with pytest.raises(RuntimeError):
+            control.type("x", allow)
+    finally:
+        control.close()
+
+
+def test_typing_stops_when_a_hidden_app_takes_focus_mid_text(x11, desktop):
+    bank, notes = desktop
+    root = x11.screen().root
+    control = Control((0, 0, 1280, 800), Privacy(["banking"]))
+    typed = []
+    control._tap = lambda code, held: typed.append(code)
+    calls = 0
+
+    def check():
+        nonlocal calls
+        calls += 1
+        if calls == 4:  # something steals focus while we type
+            root.change_property(
+                x11.intern_atom("_NET_ACTIVE_WINDOW"), Xatom.WINDOW, 32, [bank.id]
+            )
+            x11.sync()
+
+    try:
+        root.change_property(x11.intern_atom("_NET_ACTIVE_WINDOW"), Xatom.WINDOW, 32, [notes.id])
+        x11.sync()
+        with pytest.raises(Private):
+            control.type("abcdefgh", check)
+    finally:
+        root.delete_property(x11.intern_atom("_NET_ACTIVE_WINDOW"))
+        control.close()
+    assert 0 < len(typed) < 8
+
+
+def test_pointer_cannot_glide_across_a_hidden_window(x11, desktop):
+    control = Control((0, 0, 1280, 800), Privacy(["banking"]))
+    try:
+        control._input(X.MotionNotify, x=50, y=200)  # left of the bank window
+        with pytest.raises(Private):
+            control.move(900, 250, allow)  # ends right of it, path crosses it
+        control._input(X.MotionNotify, x=50, y=40)
+        control.move(900, 50, allow)  # along the top, above it: fine
+        control._input(X.MotionNotify, x=200, y=150)  # already inside it
+        control.move(900, 250, allow)  # leaving it is allowed
+        control._input(X.MotionNotify, x=200, y=150)
+        with pytest.raises(Private):
+            control.move(250, 300, allow)  # staying inside it is not
+    finally:
+        control.close()

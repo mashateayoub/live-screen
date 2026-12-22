@@ -135,6 +135,10 @@ For every matching window:
   list can't be read, the whole frame is black.
 - The agent cannot click or scroll on it, type or press keys while it has focus, bring it
   forward, or start the app. The refusal tells it not to try another way.
+- If the window manager doesn't provide a window list or say which window has focus,
+  private mode fails closed: images go black and input is refused, instead of guessing.
+- The pointer can't be moved across a hidden window on its way somewhere else, and
+  typing stops if a hidden app takes focus partway through.
 - `list_windows` only reports how many private windows exist, and error messages never
   list their names.
 

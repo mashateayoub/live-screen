@@ -1,5 +1,6 @@
 """MCP server that lets an agent watch the screen."""
 
+import functools
 import os
 import time
 from collections.abc import Callable
@@ -11,7 +12,7 @@ from Xlib import display
 
 from . import windows
 from .control import Control
-from .guard import Guard
+from .guard import SIZE, Guard, badge_position
 from .privacy import Privacy, private_grabber
 from .screen import Frame, LiveScreen, crop, jpeg, monitor_bounds, mss_grabber
 
@@ -29,10 +30,21 @@ mcp = FastMCP(
     ),
 )
 privacy = Privacy.from_env()
+
+
+@functools.cache
+def _badge_in_image() -> tuple[int, int]:
+    """Where our badge sits in the captured monitor's picture."""
+    left, top, width, height = monitor_bounds(MONITOR)
+    x, y = badge_position((left, top, width, height))
+    return x - left, y - top
+
+
 screen = LiveScreen(
     private_grabber(
         lambda: mss_grabber(MONITOR), privacy, lambda: monitor_bounds(MONITOR)[:2]
-    )
+    ),
+    ignore=lambda: (*_badge_in_image(), *SIZE),
 )
 guard = Guard(
     watching=lambda: screen.running, area=lambda: monitor_bounds(MONITOR)

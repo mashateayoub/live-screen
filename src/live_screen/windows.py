@@ -17,23 +17,31 @@ def _text(value) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
 
 
-def list_windows(d: display.Display) -> list[Window]:
-    root = d.screen().root
+def describe_window(d: display.Display, window_id: int) -> Window | None:
+    """Read one window, or None if it has closed."""
     atom = d.intern_atom
-    listed = root.get_full_property(atom("_NET_CLIENT_LIST"), X.AnyPropertyType)
-    found = []
-    for window_id in listed.value if listed else []:
-        window = d.create_resource_object("window", window_id)
-        try:
-            name = window.get_full_property(atom("_NET_WM_NAME"), X.AnyPropertyType)
-            title = _text(name.value) if name else (window.get_wm_name() or "")
-            app = (window.get_wm_class() or ("", ""))[1]
-            state = window.get_full_property(atom("_NET_WM_STATE"), X.AnyPropertyType)
-        except Exception:
-            continue  # the window closed while we looked
-        hidden = bool(state) and atom("_NET_WM_STATE_HIDDEN") in state.value
-        found.append(Window(window_id, _text(title), _text(app), hidden))
-    return found
+    window = d.create_resource_object("window", window_id)
+    try:
+        name = window.get_full_property(atom("_NET_WM_NAME"), X.AnyPropertyType)
+        title = _text(name.value) if name else (window.get_wm_name() or "")
+        app = (window.get_wm_class() or ("", ""))[1]
+        state = window.get_full_property(atom("_NET_WM_STATE"), X.AnyPropertyType)
+    except Exception:
+        return None
+    hidden = bool(state) and atom("_NET_WM_STATE_HIDDEN") in state.value
+    return Window(window_id, _text(title), _text(app), hidden)
+
+
+def list_windows(d: display.Display) -> list[Window]:
+    """Open windows. Raises if the window manager gives no list, which is not the same
+    as an empty desktop: callers that protect privacy must not treat it as one."""
+    listed = d.screen().root.get_full_property(
+        d.intern_atom("_NET_CLIENT_LIST"), X.AnyPropertyType
+    )
+    if listed is None:
+        raise RuntimeError("The window manager does not provide a list of windows.")
+    found = (describe_window(d, window_id) for window_id in listed.value)
+    return [w for w in found if w]
 
 
 def find(windows: list[Window], query: str) -> Window:

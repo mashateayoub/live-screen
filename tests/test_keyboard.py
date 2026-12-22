@@ -125,7 +125,7 @@ def test_taking_over_stops_mid_text_and_releases_keys(control, field, text):
     def take_over():
         nonlocal calls
         calls += 1
-        if calls > 3:
+        if calls > 6:  # two checks per character
             raise Paused
 
     with pytest.raises(Paused):
@@ -174,3 +174,20 @@ def test_refuses_to_type_while_a_modifier_is_held(x11, control, field):
         x11.sync()
     field.close()
     assert field.text == ""
+
+
+def test_altgr_counts_as_a_held_modifier_wherever_the_layout_puts_it():
+    from live_screen.control import level_three
+
+    class Fake:
+        def get_modifier_mapping(self):
+            rows = [[] for _ in range(8)]
+            rows[7] = [108]  # Mod5 holds the AltGr key on this layout
+            return rows
+
+    table = [[0, 0]] * 6 + [[XK.string_to_keysym("ISO_Level3_Shift"), 0]]  # keycode 8 + 6 = 14
+    assert level_three(Fake(), table, 8) == 0  # that key isn't on a modifier
+    rows = Fake().get_modifier_mapping()
+    rows[7] = [14]
+    Fake.get_modifier_mapping = lambda self: rows
+    assert level_three(Fake(), table, 8) == X.Mod5Mask

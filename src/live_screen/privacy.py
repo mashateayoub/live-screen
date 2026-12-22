@@ -74,9 +74,23 @@ class Privacy:
         active = d.screen().root.get_full_property(
             d.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType
         )
-        if not active or not active.value[0]:
-            return False
-        return any(w.id == active.value[0] and self.hides_window(w) for w in windows.list_windows(d))
+        if active is None:
+            raise RuntimeError("The window manager doesn't say which window has focus.")
+        if not active.value[0]:
+            return False  # nothing has focus
+        window = windows.describe_window(d, active.value[0])
+        return bool(window) and self.hides_window(window)
+
+    def crosses(self, d: display.Display, start: tuple[int, int], end: tuple[int, int]) -> bool:
+        """Would a straight pointer path from start to end touch a hidden window?"""
+        for left, top, right, bottom in self.rects(d):
+            if left <= start[0] < right and top <= start[1] < bottom:
+                inside = left <= end[0] < right and top <= end[1] < bottom
+                if inside:
+                    return True  # moving within it; leaving it is allowed
+            elif _touches(start, end, (left, top, right, bottom)):
+                return True
+        return False
 
     def covers(self, d: display.Display, x: int, y: int) -> bool:
         return any(l <= x < r and t <= y < b for l, t, r, b in self.rects(d))
@@ -88,6 +102,29 @@ class Privacy:
                 (left - origin[0], top - origin[1], right - origin[0] - 1, bottom - origin[1] - 1),
                 fill=(0, 0, 0),
             )
+
+
+def _touches(start: tuple[int, int], end: tuple[int, int], rect: Rect) -> bool:
+    """Liang-Barsky: does the segment pass through the rectangle?"""
+    left, top, right, bottom = rect
+    (x0, y0), (x1, y1) = start, end
+    dx, dy = x1 - x0, y1 - y0
+    low, high = 0.0, 1.0
+    for move, distance in (
+        (-dx, x0 - left), (dx, right - 1 - x0), (-dy, y0 - top), (dy, bottom - 1 - y0)
+    ):  # fmt: skip
+        if move == 0:
+            if distance < 0:
+                return False
+        else:
+            t = distance / move
+            if move < 0:
+                low = max(low, t)
+            else:
+                high = min(high, t)
+            if low > high:
+                return False
+    return True
 
 
 def private_grabber(

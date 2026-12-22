@@ -10,6 +10,7 @@ from Xlib.ext import xtest
 from live_screen import launcher, windows
 from live_screen.privacy import Privacy, Private
 
+XK.load_keysym_group("xkb")  # without this, python-xlib doesn't know ISO_Level3_Shift
 STEP = 1 / 120
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
 MODIFIERS = {
@@ -89,9 +90,9 @@ class Control:
 
     def move(self, x: float, y: float, check: Check) -> None:
         end_x, end_y = self.locate(x, y)
-        if self._privacy.covers(self._d, end_x, end_y):
-            raise Private(HIDDEN)
         start = self._d.screen().root.query_pointer()
+        if self._privacy.crosses(self._d, (start.root_x, start.root_y), (end_x, end_y)):
+            raise Private(HIDDEN)  # the target, or anything on the way there
         dx, dy = end_x - start.root_x, end_y - start.root_y
         duration = glide_time(math.hypot(dx, dy)) if dx or dy else 0
         began = time.monotonic()
@@ -146,7 +147,9 @@ class Control:
         try:
             for char in text:
                 check()
+                self._not_private()  # focus can change while typing
                 code, shifted = keys.for_char(char)
+                check()  # borrowing a spare key takes time; the user may have stopped us
                 self._tap(code, [shift] if shifted else [])
                 time.sleep(0.008)
         finally:
@@ -207,15 +210,21 @@ class Control:
         except ValueError:
             self._refuse_if_hidden(lambda: launcher.find(everything, name))
             raise
-        before = {w.id for w in windows.list_windows(self._d)}
+        before = self._window_ids()
         check()
         launcher.launch(app)
         end = time.monotonic() + wait
         while time.monotonic() < end:
             time.sleep(0.25)
-            if {w.id for w in windows.list_windows(self._d)} - before:
+            if self._window_ids() - before:
                 time.sleep(0.5)  # let it finish drawing
                 return
+
+    def _window_ids(self) -> set[int]:
+        try:
+            return {w.id for w in windows.list_windows(self._d)}
+        except RuntimeError:
+            return set()  # no window list: we just can't tell when it appeared
 
     def _refuse_if_hidden(self, find: Callable[[], object]) -> None:
         """If the name the agent gave would have matched a hidden app, say it's private."""
@@ -249,18 +258,30 @@ def keysym(char: str) -> int:
     return code if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF else 0x1000000 | code
 
 
+def level_three(d, table: list[list[int]], first: int) -> int:
+    """Modifier masks for AltGr-style keys, which sit on different modifiers by layout."""
+    symbols = {XK.string_to_keysym("ISO_Level3_Shift"), XK.string_to_keysym("Mode_switch")}
+    symbols.discard(0)  # 0 means "no such key", and unused slots are 0 too
+    codes = {c for c, row in enumerate(table, first) if symbols & set(row)}
+    mask = 0
+    for index, keys in enumerate(d.get_modifier_mapping()):
+        if codes & set(keys):
+            mask |= 1 << index
+    return mask
+
+
 class Keyboard:
     """Finds keys on the current layout, and borrows a spare key for the rest."""
 
     def __init__(self, d):
         self._d = d
         state = d.screen().root.query_pointer().mask
-        if state & HELD:
-            raise RuntimeError("A modifier key is held down. Nothing was typed.")
-        self._caps = bool(state & X.LockMask)
         first = d.display.info.min_keycode
         count = d.display.info.max_keycode - first + 1
         table = [list(row) for row in d.get_keyboard_mapping(first, count)]
+        if state & (HELD | level_three(d, table, first)):
+            raise RuntimeError("A modifier key is held down. Nothing was typed.")
+        self._caps = bool(state & X.LockMask)
         group = state >> 13 & 3
         self._keys: dict[int, tuple[int, bool]] = {}
         for base in {group * 2, 0}:

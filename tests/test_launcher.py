@@ -80,3 +80,37 @@ def test_paused_means_nothing_starts(x11, tmp_path, monkeypatch):
     finally:
         control.close()
     assert not mark.exists()
+
+
+def test_a_hidden_user_entry_hides_the_system_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "system"))
+    (tmp_path / "home" / "applications").mkdir(parents=True)
+    (tmp_path / "home" / "applications" / "toy.desktop").write_text("[Desktop Entry]\nHidden=true\n")
+    entry(tmp_path / "system" / "applications", "toy.desktop", "Name=Toy\nExec=toy\n")
+    assert launcher.installed() == []
+
+
+def test_field_codes_are_filled_in_not_deleted(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "none"))
+    entry(
+        tmp_path / "applications", "x.desktop",
+        "Name=Example\nIcon=exicon\nExec=ex --title %c --desktop %k %i %U 100%% %f\n",
+    )  # fmt: skip
+    (app,) = launcher.installed()
+    assert app.command == (
+        "ex", "--title", "Example", "--desktop", str(tmp_path / "applications/x.desktop"),
+        "--icon", "exicon", "100%",
+    )  # fmt: skip
+
+
+def test_working_directory_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "none"))
+    work = tmp_path / "work"
+    work.mkdir()
+    entry(tmp_path / "applications", "x.desktop", f"Name=X\nPath={work}\nExec=pwd\n")
+    entry(tmp_path / "applications", "y.desktop", "Name=Y\nPath=/does/not/exist\nExec=pwd\n")
+    cwds = {a.name: a.cwd for a in launcher.installed()}
+    assert cwds == {"X": str(work), "Y": None}
