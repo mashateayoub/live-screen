@@ -8,6 +8,7 @@ from Xlib import XK, X, display
 from Xlib.ext import xtest
 
 from live_screen import launcher, windows
+from live_screen.privacy import Privacy, Private
 
 STEP = 1 / 120
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
@@ -45,6 +46,10 @@ KEYS = {
 HELD = X.ShiftMask | X.ControlMask | X.Mod1Mask | X.Mod4Mask
 MAX_TEXT = 2000
 Check = Callable[[], None]
+HIDDEN = (
+    "That app is private: the user chose to hide it. Do not open, read or use it, "
+    "and do not try another way. Tell the user you were blocked."
+)
 
 
 def ease(t: float) -> float:
@@ -59,8 +64,11 @@ def glide_time(distance: float) -> float:
 class Control:
     """Use from one action at a time, with the check from Guard.action()."""
 
-    def __init__(self, bounds: tuple[int, int, int, int]):
+    def __init__(
+        self, bounds: tuple[int, int, int, int], privacy: Privacy | None = None
+    ):
         self._bounds = bounds  # left, top, width, height of the captured monitor
+        self._privacy = privacy or Privacy([])
         self._d = display.Display()
 
     def close(self) -> None:
@@ -81,6 +89,8 @@ class Control:
 
     def move(self, x: float, y: float, check: Check) -> None:
         end_x, end_y = self.locate(x, y)
+        if self._privacy.covers(self._d, end_x, end_y):
+            raise Private(HIDDEN)
         start = self._d.screen().root.query_pointer()
         dx, dy = end_x - start.root_x, end_y - start.root_y
         duration = glide_time(math.hypot(dx, dy)) if dx or dy else 0
@@ -130,6 +140,7 @@ class Control:
         text = text.replace("\r\n", "\n")
         if any(not c.isprintable() and c not in "\n\t" for c in text):
             raise ValueError("text contains control characters")
+        self._not_private()
         keys = Keyboard(self._d)
         shift = keys.find(XK.string_to_keysym("Shift_L"))[0]
         try:
@@ -160,6 +171,7 @@ class Control:
                 f"Unknown key: {key or shortcut}. Use names such as enter, esc, tab, "
                 "up, f5, or a single character, with ctrl, shift, alt or super joined by +."
             )
+        self._not_private()
         keys = Keyboard(self._d)
         found = keys.find(symbol)
         if not found:
@@ -173,14 +185,28 @@ class Control:
         self._tap(code, held)
 
     def focus(self, name: str, check: Check) -> None:
-        window = windows.find(windows.list_windows(self._d), name)
+        everything = windows.list_windows(self._d)
+        shown = [w for w in everything if not self._privacy.hides_window(w)]
+        try:
+            window = windows.find(shown, name)
+        except ValueError:
+            self._refuse_if_hidden(lambda: windows.find(everything, name))
+            raise
         check()
         windows.raise_window(self._d, window)
         time.sleep(0.4)  # let the window manager animate it back
 
     def open_app(self, name: str, check: Check, wait: float = 8) -> None:
         """Start an installed app and wait for its window to appear."""
-        app = launcher.find(launcher.installed(), name)
+        everything = launcher.installed()
+        shown = [
+            a for a in everything if not self._privacy.hides(a.name, a.id, a.command[0])
+        ]
+        try:
+            app = launcher.find(shown, name)
+        except ValueError:
+            self._refuse_if_hidden(lambda: launcher.find(everything, name))
+            raise
         before = {w.id for w in windows.list_windows(self._d)}
         check()
         launcher.launch(app)
@@ -190,6 +216,18 @@ class Control:
             if {w.id for w in windows.list_windows(self._d)} - before:
                 time.sleep(0.5)  # let it finish drawing
                 return
+
+    def _refuse_if_hidden(self, find: Callable[[], object]) -> None:
+        """If the name the agent gave would have matched a hidden app, say it's private."""
+        try:
+            find()
+        except ValueError:
+            return  # it matches nothing either way, so the ordinary error is fine
+        raise Private(HIDDEN)
+
+    def _not_private(self) -> None:
+        if self._privacy.active_hidden(self._d):
+            raise Private(HIDDEN)
 
     def _tap(self, code: int, held: list[int]) -> None:
         pressed = []
