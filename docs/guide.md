@@ -57,7 +57,7 @@ Set these with `--env NAME=value` on `codex mcp add`.
 | --- | --- | --- |
 | `DISPLAY` | none | Required. Which screen to use. Pass `"$DISPLAY"`. |
 | `LIVE_SCREEN_CONTROL` | off | `1` turns on the mouse, keyboard, window and app tools. |
-| `LIVE_SCREEN_MONITOR` | `1` | Which monitor the agent sees: `1` is the first, `2` the second. |
+| `LIVE_SCREEN_MONITOR` | `1` | Which monitor the agent starts on: `1` is the first, `2` the second. |
 | `LIVE_SCREEN_HIDE` | none | Comma-separated words. Windows whose app name or title contains one are hidden. See [private apps](#privacy-and-private-apps). |
 
 ## Tools
@@ -69,7 +69,8 @@ top left, so they don't depend on resolution. `x=500, y=500` is the centre.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `see_screen` | `since`, `timeout` | Returns the current screen and a version number. Pass the last version as `since` to wait until something changes, up to `timeout` seconds (1-30). |
+| `see_screen` | `since`, `timeout`, `monitor` | Returns the current screen and a version number. Pass the last version as `since` to wait until something changes, up to `timeout` seconds (1-30). Pass `monitor` to [switch screens](#monitors). |
+| `list_monitors` | none | Lists your monitors and which one is being watched. |
 | `zoom_screen` | `x`, `y`, `width`, `height` | Shows part of the screen at full resolution, for small text. |
 
 ### Acting (needs `LIVE_SCREEN_CONTROL=1`)
@@ -153,13 +154,18 @@ Limits:
 
 ## Monitors
 
-The agent sees **one monitor**. By default it is the first (`LIVE_SCREEN_MONITOR=1`), and
-the badge appears on it. Windows on your other monitor are invisible to it. If it opens
-an app and it appears on the other monitor, it should tell you. Keep the apps it works
-with on the monitor it sees, or choose the other monitor in the setup command.
+The agent watches **one monitor at a time**, starting on the first
+(`LIVE_SCREEN_MONITOR=1`). It can move to another while it runs:
 
-Switching monitors while it runs is planned
-([#16](https://github.com/mashateayoub/live-screen/issues/16)).
+1. `list_monitors` to see the size and position of each, and which one is current.
+2. `see_screen` with `monitor=2` to switch.
+
+After a switch, everything follows: what it sees, the 0 to 1000 coordinates, its mouse
+input and the badge. It stays there until it switches again. Ask it to "look at my other
+screen" if it doesn't think to.
+
+It can see any of your monitors this way, so to keep something from it use
+`LIVE_SCREEN_HIDE` rather than relying on which monitor it is on.
 
 ## Windows and apps
 
@@ -211,7 +217,7 @@ entries.
 | The agent says it has no screen tools | Start a **new** session, and check `codex mcp list` shows `live-screen` as enabled. |
 | `Can't open display` or no `DISPLAY` | Re-add with `--env DISPLAY="$DISPLAY"`. |
 | "The user took control" | You moved the mouse or pressed a key. Click the badge to resume. |
-| It sees the wrong screen, or can't find an app | It only sees one monitor. Move the app, or set `LIVE_SCREEN_MONITOR=2`. |
+| It sees the wrong screen, or can't find an app | Ask it to look at your other monitor, or set `LIVE_SCREEN_MONITOR=2` to start there. |
 | "No visible change" after an action | The action may not have worked. It should look again before continuing. |
 | "That app is private" | The app matches `LIVE_SCREEN_HIDE`. Remove the word to allow it. |
 | It tries random shortcuts to open an app | Make sure control is enabled and the session is new, so it has `open_app` and `focus_window`. |
@@ -220,9 +226,8 @@ entries.
 ## Limits
 
 - X11 only. Wayland would need a PipeWire/portal capture, which isn't built.
-- One monitor at a time, chosen at startup.
-- Controls are found by looking at pixels, not by name
-  ([#5](https://github.com/mashateayoub/live-screen/issues/5)).
+- One monitor at a time; the agent switches between them.
+- Named controls work only in apps that share them; elsewhere it clicks by coordinates.
 - Tested on XFCE. Other window managers should work but are untested, especially
   restoring minimized windows.
 - Tests run on a virtual display. GitHub's automatic tests haven't run yet
