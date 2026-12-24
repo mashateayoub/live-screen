@@ -13,11 +13,6 @@ THUMB = (320, 180)
 PIXEL_DELTA = 12  # brightness change that makes a thumbnail cell "changed"
 MIN_CELLS = 8  # fewer changed cells than this is noise, e.g. a blinking caret
 
-# mss is not safe to open or use from two threads at once: it corrupts memory and
-# aborts the process. Capture and the stop control both use it, so take turns.
-_MSS = threading.Lock()
-
-
 def thumbnail(image: Image.Image, ignore: tuple[int, int, int, int] | None = None) -> Image.Image:
     """A small grey copy for spotting changes. `ignore` (left, top, width, height in
     image pixels) is blanked, so our own badge appearing doesn't count as a change."""
@@ -57,24 +52,34 @@ def crop(image: Image.Image, x: int, y: int, width: int, height: int) -> Image.I
     return image.crop((left, top, right, bottom))
 
 
+# Every new X connection asks libXau for the authority file name. When XAUTHORITY
+# is unset (MCP clients strip it) libXau builds that name in one shared buffer with
+# no lock, so two threads connecting at once corrupt memory and abort the process.
+_CONNECT = threading.Lock()
+
+
+def connect() -> mss.MSS:
+    """Open a capture session. Always use this rather than mss.MSS()."""
+    with _CONNECT:
+        return mss.MSS()
+
+
 def mss_grabber(monitor: int = 1) -> Callable[[], Image.Image]:
     """Build a grabber. Call this on the thread that will use it."""
-    with _MSS:
-        session = mss.MSS()
-        if not 1 <= monitor < len(session.monitors):
-            raise ValueError(f"Monitor {monitor} not found")
-        area = session.monitors[monitor]
+    session = connect()
+    if not 1 <= monitor < len(session.monitors):
+        raise ValueError(f"Monitor {monitor} not found")
+    area = session.monitors[monitor]
 
     def grab() -> Image.Image:
-        with _MSS:
-            raw = session.grab(area)
+        raw = session.grab(area)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
     return grab
 
 
 def monitor_bounds(monitor: int = 1) -> tuple[int, int, int, int]:
-    with _MSS, mss.MSS() as session:
+    with connect() as session:
         if not 1 <= monitor < len(session.monitors):
             raise ValueError(f"Monitor {monitor} not found")
         area = session.monitors[monitor]

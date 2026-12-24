@@ -1,9 +1,11 @@
 import threading
 import time
 
+import mss
 import pytest
 from PIL import Image, ImageDraw
 
+from live_screen import guard, screen
 from live_screen.screen import LiveScreen, changed, crop, thumbnail
 
 
@@ -128,3 +130,31 @@ def test_badge_does_not_bump_the_version(fake):
     assert live.read().version == first.version
     fake.draw((0, 0, 900, 500), "red")  # a real change still counts
     assert live.read().version > first.version
+
+
+def test_every_x_connection_is_opened_under_the_lock(monkeypatch):
+    """Two first connections at once corrupt memory in libXau (#24)."""
+    opened = []
+
+    class Session:
+        monitors = [{}, {"left": 0, "top": 0, "width": 800, "height": 600}]
+
+        def __init__(self):
+            opened.append(screen._CONNECT.locked())
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(mss, "MSS", Session)
+
+    screen.monitor_bounds(1)
+    screen.mss_grabber(1)
+    guard._corner_monitor()
+
+    assert opened == [True, True, True]
