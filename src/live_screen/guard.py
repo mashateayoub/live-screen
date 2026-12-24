@@ -15,6 +15,8 @@ from PIL import Image, ImageDraw, ImageFont
 from Xlib import X, display
 from Xlib.ext import ge, shape, xinput
 
+from .screen import connect
+
 IDLE, WATCHING, CONTROL, PAUSED = "idle", "watching", "control", "paused"
 BADGES = {
     WATCHING: ("Agent can see your screen", "#1f5fbf"),
@@ -227,9 +229,7 @@ def badge_position(area: Area) -> tuple[int, int]:
 def _corner_monitor() -> Area:
     """The real monitor nearest the bottom right. The desktop's own corner may be empty
     space when monitors differ in size."""
-    import mss
-
-    with mss.MSS() as session:
+    with connect() as session:
         shown = [(m["left"], m["top"], m["width"], m["height"]) for m in session.monitors[1:]]
     return max(shown, key=lambda m: (m[0] + m[2], m[1] + m[3]))
 
