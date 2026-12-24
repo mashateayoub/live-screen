@@ -188,3 +188,26 @@ def test_grabber_is_closed_when_a_grab_fails():
     with pytest.raises(RuntimeError, match="display went away"):
         LiveScreen(make).read()
     assert closed.wait(2)
+
+
+def test_switching_closes_the_old_grabber_and_reads_from_the_new_one():
+    screens = [FakeScreen(), FakeScreen()]
+    screens[1].draw((0, 0, 1919, 1079), "red")
+    current, closed = [0], threading.Event()
+
+    def make():
+        which = current[0]
+        grab = screens[which].make()
+        if which == 0:
+            grab.close = closed.set
+        return grab
+
+    live = LiveScreen(make, fps=100, idle=5)
+    first = live.read()
+    current[0] = 1
+    live.switch()
+    second = live.read()
+
+    assert second.image.getpixel((5, 5)) == (255, 0, 0)
+    assert second.version > first.version
+    assert closed.wait(2)

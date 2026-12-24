@@ -22,7 +22,7 @@ codex mcp add live-screen --env DISPLAY="$DISPLAY" --env LIVE_SCREEN_CONTROL=1 \
 
 ## What it can do
 
-- **See:** `see_screen`, `zoom_screen`
+- **See:** `see_screen`, `zoom_screen`, and `list_monitors` to switch between screens
 - **Act** (`LIVE_SCREEN_CONTROL=1`): `click`, `move_pointer`, `scroll`, `type_text`, `press_keys`
 - **Find and open apps:** `list_windows`, `focus_window`, `open_app`
 - **Named controls:** `list_controls`, `click_control` (buttons by name, not guesses)

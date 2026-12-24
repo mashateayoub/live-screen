@@ -58,10 +58,33 @@ def find(windows: list[Window], query: str) -> Window:
     return matches[0]
 
 
-def describe(windows: list[Window]) -> str:
-    return "; ".join(
-        f"{w.app}: {w.title}" + (" (minimized)" if w.minimized else "") for w in windows
-    ) or "none"
+def monitor_of(
+    d: display.Display, window: Window, monitors: list[tuple[int, int, int, int]]
+) -> int | None:
+    """The monitor holding the window's centre, numbered from 1."""
+    try:
+        handle = d.create_resource_object("window", window.id)
+        size = handle.get_geometry()
+        origin = d.screen().root.translate_coords(handle, 0, 0)
+    except Exception:
+        return None  # closed while we looked
+    x, y = origin.x + size.width // 2, origin.y + size.height // 2
+    for number, (left, top, width, height) in enumerate(monitors, 1):
+        if left <= x < left + width and top <= y < top + height:
+            return number
+    return None
+
+
+def describe(windows: list[Window], monitors: dict[int, int | None] | None = None) -> str:
+    """One entry per window; `monitors` maps window ids to the monitor they are on."""
+
+    def one(w: Window) -> str:
+        notes = ["minimized"] if w.minimized else []
+        if monitors and monitors.get(w.id):
+            notes.append(f"monitor {monitors[w.id]}")
+        return f"{w.app}: {w.title}" + (f" ({', '.join(notes)})" if notes else "")
+
+    return "; ".join(map(one, windows)) or "none"
 
 
 def raise_window(d: display.Display, window: Window) -> None:

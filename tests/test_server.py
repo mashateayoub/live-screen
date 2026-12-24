@@ -32,7 +32,7 @@ def run(display, session_test, **env):
 def test_control_is_opt_in(xvfb):
     async def check(session):
         names = {t.name for t in (await session.list_tools()).tools}
-        assert names == {"see_screen", "zoom_screen"}
+        assert names == {"see_screen", "zoom_screen", "list_monitors"}
 
     run(xvfb, check)
 

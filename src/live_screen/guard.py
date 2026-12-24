@@ -66,6 +66,13 @@ class Guard:
         self._last_human = 0.0
         self._motions: list[float] = []
         self.badge_position = (0, 0)
+        self._moved = False
+
+    def relocate(self) -> None:
+        """The watched monitor changed: move the badge there."""
+        with self._cond:
+            self._moved = True
+            self._shown = ""  # so show() waits until it has moved
 
     @property
     def state(self) -> str:
@@ -170,11 +177,16 @@ class Guard:
                 if not self._acting and not self._watching():
                     self._controlled = False
                 state = self._state()
+                moved, self._moved = self._moved, False
+            if moved and self._area:
+                badge.place(self._area())
+                self.badge_position = badge.position
             if state != self._shown:
                 badge.show(state)
                 with self._cond:
-                    self._shown = state
-                    self._cond.notify_all()
+                    if not self._moved:
+                        self._shown = state
+                        self._cond.notify_all()
             if not d.pending_events():
                 select.select([d.fileno()], [], [], TICK)
             while d.pending_events():
@@ -252,6 +264,10 @@ class Badge:
         )
         self._window.set_wm_name("live-screen")
         self._gc = self._window.create_gc()
+
+    def place(self, area: Area) -> None:
+        self.position = badge_position(area)
+        self._window.configure(x=self.position[0], y=self.position[1])
 
     def contains(self, x: int, y: int) -> bool:
         left, top = self.position

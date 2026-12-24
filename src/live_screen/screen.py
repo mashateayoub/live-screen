@@ -95,6 +95,12 @@ def monitor_bounds(monitor: int = 1) -> tuple[int, int, int, int]:
         return area["left"], area["top"], area["width"], area["height"]
 
 
+def monitor_list() -> list[tuple[int, int, int, int]]:
+    """Every monitor as left, top, width, height. Number 1 is the first."""
+    with connect() as session:
+        return [(m["left"], m["top"], m["width"], m["height"]) for m in session.monitors[1:]]
+
+
 @dataclass(frozen=True)
 class Frame:
     image: Image.Image
@@ -124,6 +130,20 @@ class LiveScreen:
         self._baseline: Image.Image | None = None
         self._version = 0
         self._error: Exception | None = None
+        self._source = 0  # increases when capture moves to another monitor
+
+    def switch(self) -> None:
+        """Capture something else: drop the current grabber and build a new one.
+
+        The first frame from the new one always counts as a new version.
+        """
+        with self._cond:
+            self._source += 1
+            was_running, self._running = self._running, False
+            self._image = self._baseline = self._error = None
+            self._grabbed_at = 0.0
+            if was_running:
+                self._start()  # anyone waiting for a change sees the new monitor
 
     @property
     def running(self) -> bool:
@@ -139,7 +159,9 @@ class LiveScreen:
         if not self._running:
             self._running = True
             self._error = None
-            threading.Thread(target=self._capture, daemon=True).start()
+            threading.Thread(
+                target=self._capture, args=(self._source,), daemon=True
+            ).start()
 
     def read(self, since: int = 0, timeout: float = 5) -> Frame | None:
         """Return a frame grabbed after this call began.
@@ -167,7 +189,7 @@ class LiveScreen:
                 return None
             return Frame(self._image, self._version)
 
-    def _capture(self) -> None:
+    def _capture(self, source: int) -> None:
         grab = None
         try:
             grab = self._make_grabber()
@@ -176,6 +198,8 @@ class LiveScreen:
                 image = grab()
                 small = thumbnail(image, self._ignore() if self._ignore else None)
                 with self._cond:
+                    if source != self._source:
+                        return  # switched away while grabbing
                     # Compare with the last *version*, so slow changes add up.
                     if self._baseline is None or changed(self._baseline, small):
                         self._baseline = small
@@ -192,9 +216,10 @@ class LiveScreen:
                 time.sleep(max(0, self._interval - (time.monotonic() - started)))
         except Exception as error:
             with self._cond:
-                self._error = error
-                self._running = False
-                self._cond.notify_all()
+                if source == self._source:
+                    self._error = error
+                    self._running = False
+                    self._cond.notify_all()
         finally:
             close = getattr(grab, "close", None)  # only real capture has one
             if close:
