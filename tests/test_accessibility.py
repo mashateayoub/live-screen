@@ -114,10 +114,29 @@ def test_a_renamed_or_moved_control_is_stale(x11, window):
         accessibility.check(x11, replace(save, path="/org/a11y/atspi/accessible/99999"))
 
 
-def test_a_different_focused_program_makes_the_id_stale(x11, window):
+def test_controls_of_the_programs_other_windows_are_left_out(x11, window):
+    assert "Secret" not in {i.name for i in accessibility.read(x11)}
+
+
+def test_another_window_of_the_same_program_makes_the_id_stale(x11, window):
     save = next(i for i in accessibility.read(x11) if i.name == "Save")
-    with pytest.raises(accessibility.Stale, match="different program"):
-        accessibility.check(x11, replace(save, pid=save.pid + 1))
+    root = x11.screen().root
+    sibling = next(c for c in root.query_tree().children if c.get_wm_name() == "Sibling")
+    root.change_property(x11.intern_atom("_NET_ACTIVE_WINDOW"), Xatom.WINDOW, 32, [sibling.id])
+    x11.sync()
+    with pytest.raises(accessibility.Stale, match="different window"):
+        accessibility.check(x11, save)
+
+
+def test_picking_the_focused_window_refuses_to_guess():
+    box = (100, 100, 300, 200)
+    active = {accessibility.ACTIVE}
+    pick = accessibility.pick_frame
+    assert pick([("a", "Doc", box, set()), ("b", "Bank", box, set())], "Doc", box) == "a"
+    assert pick([("a", "Doc", box, set()), ("b", "Doc", box, set())], "Doc", box) is None
+    assert pick([("a", "Doc", box, set()), ("b", "Doc", box, active)], "Doc", box) == "b"
+    assert pick([("a", "Other", (600, 400, 300, 200), active)], "Doc", box) is None
+    assert pick([("a", "Other", (100, 80, 300, 220), set())], "Doc", box) == "a"
 
 
 def test_a_window_without_accessibility_support_says_so(x11, window):

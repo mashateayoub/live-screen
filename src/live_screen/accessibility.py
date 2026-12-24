@@ -12,13 +12,15 @@ from jeepney import DBusAddress, new_method_call
 from jeepney.io.blocking import DBusConnection, open_dbus_connection
 from Xlib import X, Xatom, display
 
+from . import windows
+
 REGISTRY = "org.a11y.atspi.Registry"
 ROOT = "/org/a11y/atspi/accessible/root"
 ACCESSIBLE = "org.a11y.atspi.Accessible"
 COMPONENT = "org.a11y.atspi.Component"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 
-SHOWING, VISIBLE, ENABLED = 25, 30, 8  # AT-SPI state numbers
+ACTIVE, ENABLED, SHOWING = 1, 8, 25  # AT-SPI state numbers
 
 # What an agent might want to click or fill in, by AT-SPI role name.
 CONTROLS = {
@@ -47,6 +49,7 @@ MAX_NODES = 600
 MAX_CONTROLS = 80
 BUDGET = 3.0  # seconds
 TOLERANCE = 3  # pixels a control may drift before an id counts as stale
+NEAR = 60  # how far an untitled match may be from the focused window, in summed pixels
 
 
 class Unavailable(RuntimeError):
@@ -65,7 +68,7 @@ class Item:
     box: tuple[int, int, int, int]  # left, top, width, height on the whole screen
     bus: str
     path: str
-    pid: int
+    window: int  # the X window it was listed in
 
     @property
     def center(self) -> tuple[int, int]:
@@ -155,9 +158,48 @@ def _inside(point: tuple[int, int], box: tuple[int, int, int, int]) -> bool:
     return left <= point[0] < left + width and top <= point[1] < top + height
 
 
+def pick_frame(frames: list[tuple], title: str, window: tuple[int, int, int, int]):
+    """Which of a program's windows is the focused one?
+
+    frames holds (node, name, box, states). A program can own several windows, so the
+    title and position must single one out. Returns its node, or None if unsure.
+    """
+
+    def distance(frame) -> int:
+        return sum(abs(a - b) for a, b in zip(frame[2], window))
+
+    pool = [f for f in frames if title and f[1] == title]
+    if not pool:
+        pool = [f for f in frames if distance(f) <= NEAR]
+    if not pool:
+        return None
+    nearest = min(map(distance, pool))
+    pool = [f for f in pool if distance(f) == nearest]
+    if len(pool) > 1:
+        pool = [f for f in pool if ACTIVE in f[3]]
+    return pool[0][0] if len(pool) == 1 else None
+
+
+def _focused_frame(bus: "Bus", apps: list, title: str, window) -> tuple[str, str]:
+    frames = []
+    for app in apps:
+        for node in bus.children(*app):
+            try:
+                states = bus.states(*node)
+                if SHOWING in states:
+                    frames.append((node, bus.name(*node), bus.box(*node), states))
+            except Exception:
+                continue  # closed while we looked
+    found = pick_frame(frames, title, window)
+    if found is None:
+        raise Unavailable("Could not tell which of the program's windows is focused.")
+    return found
+
+
 def read(d: display.Display) -> list[Item]:
     """The visible controls of the focused window, in reading order, numbered c1, c2, ..."""
-    _, pid, window = active_window(d)
+    window_id, pid, window = active_window(d)
+    focused = windows.describe_window(d, window_id)
     bus = Bus()
     try:
         apps = [
@@ -170,7 +212,7 @@ def read(d: display.Display) -> list[Item]:
         found: list[Item] = []
         seen = 0
         deadline = time.monotonic() + BUDGET
-        queue = [(name, path) for app in apps for name, path in bus.children(*app)]
+        queue = [_focused_frame(bus, apps, focused.title if focused else "", window)]
         while queue and seen < MAX_NODES and time.monotonic() < deadline:
             node_bus, node_path = queue.pop(0)
             seen += 1
@@ -191,10 +233,10 @@ def read(d: display.Display) -> list[Item]:
             centre = (box[0] + box[2] // 2, box[1] + box[3] // 2)
             if not (_inside(centre, window) or role in MENUS):
                 continue
-            found.append(Item("", name, role, box, node_bus, node_path, pid))
+            found.append(Item("", name, role, box, node_bus, node_path, window_id))
         found.sort(key=lambda item: (item.box[1] // 20, item.box[0]))
         return [
-            Item(f"c{n}", i.name, i.role, i.box, i.bus, i.path, i.pid)
+            Item(f"c{n}", i.name, i.role, i.box, i.bus, i.path, i.window)
             for n, i in enumerate(found[:MAX_CONTROLS], 1)
         ]
     finally:
@@ -211,11 +253,11 @@ def _safe(call):
 def check(d: display.Display, item: Item) -> None:
     """Raise Stale unless the control is still there, still called the same, and not moved."""
     try:
-        _, pid, _ = active_window(d)
+        window_id, _, _ = active_window(d)
     except Unavailable as error:
         raise Stale("The window changed.") from error
-    if pid != item.pid:
-        raise Stale("A different program has focus now.")
+    if window_id != item.window:
+        raise Stale("A different window has focus now.")
     try:
         bus = Bus()
     except Unavailable as error:

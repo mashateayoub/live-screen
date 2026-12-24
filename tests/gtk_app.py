@@ -9,6 +9,13 @@ from gi.repository import Gtk  # noqa: E402
 
 marker = sys.argv[1]  # a file to create when Save is pressed
 
+# A second window of the same program, underneath the first. Its controls must stay out.
+sibling = Gtk.Window(title="Sibling")
+sibling.set_default_size(300, 200)
+sibling.move(100, 100)
+sibling.add(Gtk.Button(label="Secret"))
+sibling.show_all()
+
 win = Gtk.Window(title="Controls Test")
 win.set_default_size(300, 200)
 win.move(100, 100)
