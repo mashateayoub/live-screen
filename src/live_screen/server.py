@@ -46,7 +46,8 @@ privacy = Privacy.from_env()
 
 
 current = MONITOR  # the monitor being watched; use_monitor changes it
-view_lock = threading.Lock()  # an action stays on one monitor from start to finish
+view_lock = threading.RLock()  # an action stays on one monitor from start to finish
+switches = 0  # how often the watched monitor has changed
 
 
 def bounds() -> tuple[int, int, int, int]:
@@ -70,11 +71,12 @@ guard = Guard(watching=lambda: screen.running, area=bounds)
 
 def use_monitor(number: int) -> None:
     """Point capture, input and the badge at another monitor."""
-    global current
+    global current, switches
     monitor_bounds(number)  # refuse a monitor that isn't there before changing anything
     with view_lock:
         if number != current:
             current = number
+            switches += 1
             screen.switch()
             guard.relocate()
 
@@ -95,6 +97,22 @@ def look(since: int = 0, timeout: float = 5) -> Frame | None:
     screen.start()
     guard.show()
     return screen.read(since, timeout)
+
+
+def observe(monitor: int | None, since: int, timeout: float) -> tuple[Frame | None, str]:
+    """Read the screen and name the monitor it shows, even if other calls switch."""
+    if monitor is not None:
+        with view_lock:  # nothing may switch between choosing and reading
+            use_monitor(monitor)
+            frame = look(since, timeout)
+            return frame, heading(frame.version) if frame else ""
+    while True:  # not locked while waiting, so another call can still switch
+        with view_lock:
+            before = switches
+        frame = look(since, timeout)
+        with view_lock:
+            if switches == before:
+                return frame, heading(frame.version) if frame else ""
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -124,13 +142,10 @@ async def see_screen(since: int = 0, timeout: float = 5, monitor: int | None = N
     """
     timeout = max(1, min(timeout, 30))
     with span("tool"), span("capture"):
-        if monitor is not None:
-            await anyio.to_thread.run_sync(use_monitor, monitor)
-        frame = await anyio.to_thread.run_sync(look, since, timeout)
+        frame, title = await anyio.to_thread.run_sync(observe, monitor, since, timeout)
         if frame is None:
             return [f"No change since version {since}."]
         data = await anyio.to_thread.run_sync(jpeg, frame.image, 1280)
-        title = await anyio.to_thread.run_sync(heading, frame.version)
     return [title, Image(data=data, format="jpeg")]
 
 
@@ -142,10 +157,9 @@ async def zoom_screen(x: int, y: int, width: int, height: int) -> list:
     The right half is x=500, y=0, width=500, height=1000.
     """
     with span("tool"), span("capture"):
-        frame = await anyio.to_thread.run_sync(look)
+        frame, title = await anyio.to_thread.run_sync(observe, None, 0, 5)
         part = crop(frame.image, x, y, width, height)
         data = await anyio.to_thread.run_sync(jpeg, part, 1600, 90)
-        title = await anyio.to_thread.run_sync(heading, frame.version)
     return [title, Image(data=data, format="jpeg")]
 
 

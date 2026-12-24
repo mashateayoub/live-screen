@@ -1,16 +1,19 @@
 """Two monitors on one virtual display (#16)."""
 
 import base64
+import functools
 import io
 import os
 import shutil
 import subprocess
 import threading
 
+import anyio
 import pytest
 from PIL import Image
 from Xlib import X, Xatom, display
 
+from live_screen.screen import Frame
 from test_server import run
 from test_windows import make_window
 
@@ -187,3 +190,50 @@ def test_window_list_says_which_monitor_each_window_is_on(monitors):
         assert entries[2].endswith("(minimized, monitor 2)")
 
     run(monitors.get_display_name(), check, LIVE_SCREEN_CONTROL="1")
+
+
+def fake_picture(server, version=1):
+    """A frame the size of whichever monitor is being watched."""
+    return Frame(Image.new("RGB", server.bounds()[2:]), version)
+
+
+def seen(result) -> tuple[str, tuple[int, int]]:
+    title, image = result
+    return title, Image.open(io.BytesIO(image.data)).size
+
+
+def test_requested_monitor_cannot_be_switched_before_it_is_read(monitors, monkeypatch):
+    from live_screen import server
+
+    def look(since=0, timeout=5):
+        other = threading.Thread(target=server.use_monitor, args=(1,), daemon=True)
+        other.start()  # another call asks for monitor 1 while this one reads
+        other.join(0.3)
+        return fake_picture(server)
+
+    monkeypatch.setattr(server, "look", look)
+    try:
+        title, size = seen(anyio.run(functools.partial(server.see_screen, monitor=2)))
+        assert "monitor 2 of 2" in title and size == (640, 480)
+    finally:
+        server.use_monitor(1)
+
+
+def test_picture_is_named_correctly_if_the_monitor_changes_while_reading(monitors, monkeypatch):
+    from live_screen import server
+
+    switched = []
+
+    def look(since=0, timeout=5):
+        frame = fake_picture(server)
+        if not switched:
+            switched.append(True)
+            server.use_monitor(2)  # another call switches just after this capture
+        return frame
+
+    monkeypatch.setattr(server, "look", look)
+    try:
+        title, size = seen(anyio.run(server.see_screen))
+        assert "monitor 2 of 2" in title and size == (640, 480)
+    finally:
+        server.use_monitor(1)
