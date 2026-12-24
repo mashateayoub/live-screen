@@ -1,5 +1,6 @@
 """Continuous screen capture that keeps only the newest frame."""
 
+import contextlib
 import io
 import threading
 import time
@@ -65,16 +66,24 @@ def connect() -> mss.MSS:
 
 
 def mss_grabber(monitor: int = 1) -> Callable[[], Image.Image]:
-    """Build a grabber. Call this on the thread that will use it."""
+    """Build a grabber. Call this on the thread that will use it.
+
+    The result has a `close()` that releases its X connection.
+    """
     session = connect()
-    if not 1 <= monitor < len(session.monitors):
-        raise ValueError(f"Monitor {monitor} not found")
-    area = session.monitors[monitor]
+    try:
+        if not 1 <= monitor < len(session.monitors):
+            raise ValueError(f"Monitor {monitor} not found")
+        area = session.monitors[monitor]
+    except Exception:
+        session.close()
+        raise
 
     def grab() -> Image.Image:
         raw = session.grab(area)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
+    grab.close = session.close
     return grab
 
 
@@ -159,6 +168,7 @@ class LiveScreen:
             return Frame(self._image, self._version)
 
     def _capture(self) -> None:
+        grab = None
         try:
             grab = self._make_grabber()
             while True:
@@ -185,3 +195,8 @@ class LiveScreen:
                 self._error = error
                 self._running = False
                 self._cond.notify_all()
+        finally:
+            close = getattr(grab, "close", None)  # only real capture has one
+            if close:
+                with contextlib.suppress(Exception):  # the display may be gone
+                    close()

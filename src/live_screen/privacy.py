@@ -1,5 +1,6 @@
 """Keep chosen apps out of what the agent sees and does."""
 
+import contextlib
 import os
 from collections.abc import Callable
 
@@ -143,8 +144,20 @@ def private_grabber(
 
     def build() -> Callable[[], Image.Image]:
         grab = make_grabber()
-        d = display.Display()  # used only on the capture thread
-        left, top = origin()
+        d = None
+
+        def close() -> None:
+            for release in (d and d.close, getattr(grab, "close", None)):
+                if release:
+                    with contextlib.suppress(Exception):  # the display may be gone
+                        release()
+
+        try:
+            d = display.Display()  # used only on the capture thread
+            left, top = origin()
+        except Exception:
+            close()
+            raise
 
         def private() -> Image.Image:
             try:
@@ -157,6 +170,7 @@ def private_grabber(
             privacy.mask(image, (left, top), rects)
             return image
 
+        private.close = close
         return private
 
     return build

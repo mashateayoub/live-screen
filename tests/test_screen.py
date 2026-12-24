@@ -158,3 +158,33 @@ def test_every_x_connection_is_opened_under_the_lock(monkeypatch):
     guard._corner_monitor()
 
     assert opened == [True, True, True]
+
+
+def closable(fake, closed):
+    def make():
+        grab = fake.make()
+        grab.close = closed.set
+        return grab
+
+    return make
+
+
+def test_grabber_is_closed_when_capture_goes_idle(fake):
+    closed = threading.Event()
+    LiveScreen(closable(fake, closed), fps=100, idle=0.05).read()
+    assert closed.wait(2)
+
+
+def test_grabber_is_closed_when_a_grab_fails():
+    closed = threading.Event()
+
+    def make():
+        def grab():
+            raise OSError("display went away")
+
+        grab.close = closed.set
+        return grab
+
+    with pytest.raises(RuntimeError, match="display went away"):
+        LiveScreen(make).read()
+    assert closed.wait(2)
