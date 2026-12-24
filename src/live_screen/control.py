@@ -111,14 +111,23 @@ class Control:
         self._input(X.MotionNotify, x=end_x, y=end_y)
 
     def click(
-        self, x: float, y: float, check: Check, button: str = "left", count: int = 1
+        self,
+        x: float,
+        y: float,
+        check: Check,
+        button: str = "left",
+        count: int = 1,
+        verify: Check | None = None,
     ) -> None:
+        """verify runs once the pointer has arrived, and may raise to call off the press."""
         if button not in BUTTONS:
             raise ValueError("button must be left, middle or right")
         if not 1 <= count <= 3:
             raise ValueError("count must be 1-3")
         self.move(x, y, check)
         time.sleep(0.03)  # let the target react to the pointer arriving
+        if verify:
+            verify()  # hovering can rename or move what is under the pointer
         for _ in range(count):
             check()
             self._pointer_not_private()

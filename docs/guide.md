@@ -87,6 +87,8 @@ Every action returns the screen afterwards, with either "The screen changed." or
 | `list_windows` | none | Lists open windows, including minimized ones, with app, title and state. |
 | `focus_window` | `name` | Brings a window forward and restores it if minimized. Matches part of the app or title. |
 | `open_app` | `name` | Starts an installed app by name and waits for its window. |
+| `list_controls` | none | Lists the buttons, fields and menu items of the focused window by name, as ids like `c3`. |
+| `click_control` | `id`, `button` | Clicks a control from the latest `list_controls`. Refused if the window changed since. |
 
 Key names for `press_keys`: `enter`, `esc`, `tab`, `space`, `backspace`, `delete`,
 `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `plus`,
@@ -172,6 +174,24 @@ tools for that:
 app menu). It never runs arbitrary commands, skips hidden entries and apps that need a
 terminal, and returns an error listing the options if the name matches several apps (use
 the exact name, such as "Google Chrome").
+
+## Named controls
+
+Guessing coordinates is fragile. For apps that share their controls with the desktop's
+accessibility service (most GTK and Qt apps, such as gedit, Calculator and Settings),
+the agent can instead:
+
+1. `list_controls` to get lines like `c3  push button  'Save'  (x=195, y=146)`.
+2. `click_control "c3"` to press it.
+
+`click_control` still moves the real pointer and clicks, so the stop control, the badge
+and private-app hiding all apply. Ids belong to the latest list. If the control is gone,
+renamed or has moved, or another program has focus, the click is refused and the agent is
+told to list again. Nothing is clicked on a guess.
+
+Apps that don't share controls, such as many Electron apps and browsers' web pages, return
+a message saying so, and the agent uses `see_screen` and coordinates as before. Qt apps
+need `QT_ACCESSIBILITY=1`; if a GTK app shows nothing, check Settings → Accessibility.
 
 ## How it works
 
