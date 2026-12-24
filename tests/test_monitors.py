@@ -142,3 +142,48 @@ def test_switching_waits_for_a_running_action(monitors):
         assert switched.wait(5)
     finally:
         server.use_monitor(1)
+
+
+def test_every_picture_says_which_monitor_it_shows(monitors):
+    async def check(session):
+        first = (await session.call_tool("see_screen", {})).content[0].text
+        assert "monitor 1 of 2" in first and "see_screen(monitor=2)" in first
+
+        second = await session.call_tool("see_screen", {"monitor": 2})
+        assert "monitor 2 of 2" in second.content[0].text
+        assert "see_screen(monitor=1)" in second.content[0].text
+
+        zoomed = await session.call_tool(
+            "zoom_screen", {"x": 0, "y": 0, "width": 500, "height": 500}
+        )
+        assert "monitor 2 of 2" in zoomed.content[0].text
+        acted = await session.call_tool("move_pointer", {"x": 500, "y": 500})
+        assert "monitor 2 of 2" in acted.content[0].text
+
+    run(monitors.get_display_name(), check, LIVE_SCREEN_CONTROL="1")
+
+
+def test_window_list_says_which_monitor_each_window_is_on(monitors):
+    root = monitors.screen().root
+    made = []
+    for x, title, app, minimized in (
+        (100, "notes.txt - gedit", "Gedit", False),
+        (900, "Liked Songs", "Spotify", False),
+        (950, "Docs - Brave", "Brave-browser", True),
+    ):
+        window = make_window(monitors, title, app, hidden=minimized)
+        window.configure(x=x, y=100)
+        made.append(window)
+    root.change_property(
+        monitors.intern_atom("_NET_CLIENT_LIST"), Xatom.WINDOW, 32, [w.id for w in made]
+    )
+    monitors.sync()
+
+    async def check(session):
+        listed = (await session.call_tool("list_windows", {})).content[0].text
+        entries = listed.split("; ")
+        assert entries[0].endswith("(monitor 1)")
+        assert entries[1].endswith("(monitor 2)")
+        assert entries[2].endswith("(minimized, monitor 2)")
+
+    run(monitors.get_display_name(), check, LIVE_SCREEN_CONTROL="1")

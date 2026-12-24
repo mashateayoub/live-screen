@@ -85,7 +85,7 @@ Every action returns the screen afterwards, with either "The screen changed." or
 | `scroll` | `x`, `y`, `amount` | Scrolls at a point. Positive scrolls down, negative up, 1-30 notches. |
 | `type_text` | `text` | Types into whatever has focus, up to 2000 characters. A newline presses Enter. Works with accents, other alphabets and emoji. Refuses control characters. |
 | `press_keys` | `keys` | Presses one key or shortcut joined with `+`, such as `enter`, `ctrl+l`, `ctrl+shift+t`, `alt+f4` or `super`. |
-| `list_windows` | none | Lists open windows, including minimized ones, with app, title and state. |
+| `list_windows` | none | Lists open windows, including minimized ones, with app, title, state and, with several monitors, which one each is on. |
 | `focus_window` | `name` | Brings a window forward and restores it if minimized. Matches part of the app or title. |
 | `open_app` | `name` | Starts an installed app by name and waits for its window. |
 | `list_controls` | none | Lists the buttons, fields and menu items of the focused window by name, as ids like `c3`. |
@@ -163,6 +163,9 @@ The agent watches **one monitor at a time**, starting on the first
 After a switch, everything follows: what it sees, the 0 to 1000 coordinates, its mouse
 input and the badge. It stays there until it switches again. Ask it to "look at my other
 screen" if it doesn't think to.
+
+With more than one monitor, every picture says which one it shows, and the window list
+says which monitor each window is on.
 
 It can see any of your monitors this way, so to keep something from it use
 `LIVE_SCREEN_HIDE` rather than relying on which monitor it is on.

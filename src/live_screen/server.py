@@ -79,6 +79,17 @@ def use_monitor(number: int) -> None:
             guard.relocate()
 
 
+def heading(version: int) -> str:
+    """What a picture is of, so the agent knows there are other screens."""
+    total = len(monitor_list())
+    if total < 2:
+        return f"Screen version {version}"
+    return (
+        f"Showing monitor {current} of {total}; see_screen(monitor={current % total + 1}) "
+        f"shows another. Screen version {version}"
+    )
+
+
 def look(since: int = 0, timeout: float = 5) -> Frame | None:
     """Read the screen with the badge already showing, so it isn't seen as a change."""
     screen.start()
@@ -119,7 +130,8 @@ async def see_screen(since: int = 0, timeout: float = 5, monitor: int | None = N
         if frame is None:
             return [f"No change since version {since}."]
         data = await anyio.to_thread.run_sync(jpeg, frame.image, 1280)
-    return [f"Screen version {frame.version}", Image(data=data, format="jpeg")]
+        title = await anyio.to_thread.run_sync(heading, frame.version)
+    return [title, Image(data=data, format="jpeg")]
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -133,7 +145,8 @@ async def zoom_screen(x: int, y: int, width: int, height: int) -> list:
         frame = await anyio.to_thread.run_sync(look)
         part = crop(frame.image, x, y, width, height)
         data = await anyio.to_thread.run_sync(jpeg, part, 1600, 90)
-    return [f"Screen version {frame.version}", Image(data=data, format="jpeg")]
+        title = await anyio.to_thread.run_sync(heading, frame.version)
+    return [title, Image(data=data, format="jpeg")]
 
 
 def act(action: Callable[[Control, Callable[[], None]], None]) -> list:
@@ -158,8 +171,9 @@ def act(action: Callable[[Control, Callable[[], None]], None]) -> list:
                 with span("capture"):
                     result = look()
                     data = jpeg(result.image, 1280)
+        title = heading(result.version)
     note = "The screen changed." if after else "No visible change. Do not assume it worked."
-    return [f"{note} Screen version {result.version}", Image(data=data, format="jpeg")]
+    return [f"{note} {title}", Image(data=data, format="jpeg")]
 
 
 async def move_pointer(x: float, y: float) -> list:
@@ -212,7 +226,8 @@ async def press_keys(keys: str) -> list:
 
 
 async def list_windows() -> str:
-    """List open windows, including minimized ones that the screen doesn't show."""
+    """List open windows, including minimized ones that the screen doesn't show,
+    and which monitor each one is on if there is more than one."""
 
     def read() -> str:
         d = display.Display()
@@ -221,7 +236,13 @@ async def list_windows() -> str:
             shown = [w for w in found if not privacy.hides_window(w)]
             hidden = len(found) - len(shown)
             note = f"; {hidden} private window(s) hidden by the user" if hidden else ""
-            return windows.describe(shown) + note
+            monitors = monitor_list()
+            where = (
+                {w.id: windows.monitor_of(d, w, monitors) for w in shown}
+                if len(monitors) > 1
+                else None
+            )
+            return windows.describe(shown, where) + note
         finally:
             d.close()
 
