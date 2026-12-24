@@ -11,6 +11,7 @@ from jeepney.io.blocking import open_dbus_connection
 from Xlib import X, Xatom, display
 
 from live_screen import accessibility
+from live_screen.privacy import Private, Privacy
 
 SYSTEM_PYTHON = "/usr/bin/python3"
 APP = os.path.join(os.path.dirname(__file__), "gtk_app.py")
@@ -126,6 +127,26 @@ def test_another_window_of_the_same_program_makes_the_id_stale(x11, window):
     x11.sync()
     with pytest.raises(accessibility.Stale, match="different window"):
         accessibility.check(x11, save)
+
+
+def test_a_hidden_window_is_not_read(x11, window):
+    with pytest.raises(Private):
+        accessibility.read(x11, Privacy(["controls test"]))
+    assert accessibility.read(x11, Privacy(["banking"]))  # other words don't block it
+
+
+def test_focus_moving_while_reading_discards_the_controls(x11, window, monkeypatch):
+    real = accessibility.active_window
+    calls = []
+
+    def moved_on(d):
+        window_id, pid, box = real(d)
+        calls.append(1)
+        return (window_id if len(calls) == 1 else window_id + 1), pid, box
+
+    monkeypatch.setattr(accessibility, "active_window", moved_on)
+    with pytest.raises(accessibility.Unavailable, match="changed while"):
+        accessibility.read(x11)
 
 
 def test_picking_the_focused_window_refuses_to_guess():

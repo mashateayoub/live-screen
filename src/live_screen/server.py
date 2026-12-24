@@ -14,7 +14,7 @@ from . import accessibility, windows
 from .control import HIDDEN as HIDDEN_WINDOW
 from .control import Control
 from .guard import SIZE, Guard, badge_position
-from .privacy import Privacy, private_grabber
+from .privacy import Privacy, Private, private_grabber
 from .screen import Frame, LiveScreen, crop, jpeg, monitor_bounds, mss_grabber
 
 MONITOR = int(os.environ.get("LIVE_SCREEN_MONITOR", "1"))
@@ -208,10 +208,11 @@ async def list_controls() -> str:
     def read() -> str:
         d = display.Display()
         try:
-            if privacy.active_hidden(d):
-                return HIDDEN_WINDOW
             try:
-                items = accessibility.read(d)
+                items = accessibility.read(d, privacy)
+            except Private:
+                listed.clear()
+                return HIDDEN_WINDOW
             except accessibility.Unavailable as error:
                 listed.clear()
                 return f"{error} Use see_screen and click by coordinates."

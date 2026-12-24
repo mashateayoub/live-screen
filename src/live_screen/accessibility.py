@@ -13,6 +13,7 @@ from jeepney.io.blocking import DBusConnection, open_dbus_connection
 from Xlib import X, Xatom, display
 
 from . import windows
+from .privacy import Privacy, Private
 
 REGISTRY = "org.a11y.atspi.Registry"
 ROOT = "/org/a11y/atspi/accessible/root"
@@ -196,9 +197,20 @@ def _focused_frame(bus: "Bus", apps: list, title: str, window) -> tuple[str, str
     return found
 
 
-def read(d: display.Display) -> list[Item]:
+def _refuse_hidden(d: display.Display, window_id: int, privacy: Privacy, *names: str) -> None:
+    """Raise Private if this window, or any of these names for it, is hidden."""
+    if not privacy:
+        return
+    window = windows.describe_window(d, window_id)
+    if window is None or privacy.hides_window(window) or privacy.hides(*names):
+        raise Private("The focused window is private.")
+
+
+def read(d: display.Display, privacy: Privacy | None = None) -> list[Item]:
     """The visible controls of the focused window, in reading order, numbered c1, c2, ..."""
+    privacy = privacy or Privacy([])
     window_id, pid, window = active_window(d)
+    _refuse_hidden(d, window_id, privacy)  # the very window about to be read
     focused = windows.describe_window(d, window_id)
     bus = Bus()
     try:
@@ -212,7 +224,10 @@ def read(d: display.Display) -> list[Item]:
         found: list[Item] = []
         seen = 0
         deadline = time.monotonic() + BUDGET
-        queue = [_focused_frame(bus, apps, focused.title if focused else "", window)]
+        frame = _focused_frame(bus, apps, focused.title if focused else "", window)
+        title = bus.name(*frame)
+        _refuse_hidden(d, window_id, privacy, title)
+        queue = [frame]
         while queue and seen < MAX_NODES and time.monotonic() < deadline:
             node_bus, node_path = queue.pop(0)
             seen += 1
@@ -234,6 +249,10 @@ def read(d: display.Display) -> list[Item]:
             if not (_inside(centre, window) or role in MENUS):
                 continue
             found.append(Item("", name, role, box, node_bus, node_path, window_id))
+        # Reading took a while: discard it all if focus moved or the window turned private.
+        if active_window(d)[0] != window_id:
+            raise Unavailable("The focused window changed while its controls were read.")
+        _refuse_hidden(d, window_id, privacy, title, bus.name(*frame))
         found.sort(key=lambda item: (item.box[1] // 20, item.box[0]))
         return [
             Item(f"c{n}", i.name, i.role, i.box, i.bus, i.path, i.window)
