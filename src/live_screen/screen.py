@@ -13,6 +13,10 @@ THUMB = (320, 180)
 PIXEL_DELTA = 12  # brightness change that makes a thumbnail cell "changed"
 MIN_CELLS = 8  # fewer changed cells than this is noise, e.g. a blinking caret
 
+# mss is not safe to open or use from two threads at once: it corrupts memory and
+# aborts the process. Capture and the stop control both use it, so take turns.
+_MSS = threading.Lock()
+
 
 def thumbnail(image: Image.Image, ignore: tuple[int, int, int, int] | None = None) -> Image.Image:
     """A small grey copy for spotting changes. `ignore` (left, top, width, height in
@@ -55,19 +59,22 @@ def crop(image: Image.Image, x: int, y: int, width: int, height: int) -> Image.I
 
 def mss_grabber(monitor: int = 1) -> Callable[[], Image.Image]:
     """Build a grabber. Call this on the thread that will use it."""
-    session = mss.MSS()
-    if not 1 <= monitor < len(session.monitors):
-        raise ValueError(f"Monitor {monitor} not found")
+    with _MSS:
+        session = mss.MSS()
+        if not 1 <= monitor < len(session.monitors):
+            raise ValueError(f"Monitor {monitor} not found")
+        area = session.monitors[monitor]
 
     def grab() -> Image.Image:
-        raw = session.grab(session.monitors[monitor])
+        with _MSS:
+            raw = session.grab(area)
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
     return grab
 
 
 def monitor_bounds(monitor: int = 1) -> tuple[int, int, int, int]:
-    with mss.MSS() as session:
+    with _MSS, mss.MSS() as session:
         if not 1 <= monitor < len(session.monitors):
             raise ValueError(f"Monitor {monitor} not found")
         area = session.monitors[monitor]
