@@ -206,6 +206,7 @@ async def list_controls() -> str:
     """
 
     def read() -> str:
+        look()  # reading labels is watching: show the badge first
         d = display.Display()
         try:
             try:
@@ -237,17 +238,20 @@ async def click_control(id: str, button: str = "left") -> list:
     if item is None:
         return [f"No control {id!r} in the latest list. Call list_controls again."]
 
-    def go(c: Control, check: Callable[[], None]) -> None:
+    def still_there() -> None:
         d = display.Display()
         try:
             accessibility.check(d, item)
         finally:
             d.close()
+
+    def go(c: Control, check: Callable[[], None]) -> None:
+        still_there()
         left, top, width, height = monitor_bounds(MONITOR)
         x, y = item.center
         if not (left <= x < left + width and top <= y < top + height):
             raise ValueError("That control is on a monitor you cannot see.")
-        c.click((x - left) * 1000 / width, (y - top) * 1000 / height, check, button)
+        c.click((x - left) * 1000 / width, (y - top) * 1000 / height, check, button, verify=still_there)
 
     try:
         return await anyio.to_thread.run_sync(act, go)

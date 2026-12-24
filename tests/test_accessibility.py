@@ -235,3 +235,38 @@ def test_stale_id_is_refused_by_the_tool(x11, window, session_bus):
         LIVE_SCREEN_CONTROL="1",
         DBUS_SESSION_BUS_ADDRESS=session_bus,
     )
+
+
+def test_a_control_that_changes_under_the_pointer_is_not_pressed(x11, window, session_bus):
+    import asyncio
+
+    from test_server import run
+
+    async def check(session):
+        listed = await session.call_tool("list_controls", {})
+        shifty = next(
+            l.split()[0] for l in listed.content[0].text.splitlines() if "'Shifty'" in l
+        )
+        result = await session.call_tool("click_control", {"id": shifty})
+        assert "changed" in result.content[0].text
+        await asyncio.sleep(0.3)
+        assert not window.with_name(window.name + ".shifty").exists()
+
+    run(
+        x11.display.get_display_name(),
+        check,
+        LIVE_SCREEN_CONTROL="1",
+        DBUS_SESSION_BUS_ADDRESS=session_bus,
+    )
+
+
+def test_the_badge_is_up_before_labels_are_read(x11, monkeypatch):
+    import asyncio
+
+    from live_screen import server
+
+    events = []
+    monkeypatch.setattr(server, "look", lambda: events.append("badge"))
+    monkeypatch.setattr(accessibility, "read", lambda d, privacy: events.append("read") or [])
+    asyncio.run(server.list_controls())
+    assert events == ["badge", "read"]
