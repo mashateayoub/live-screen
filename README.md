@@ -32,6 +32,11 @@ codex mcp add live-screen --env DISPLAY="$DISPLAY" --env LIVE_SCREEN_CONTROL=1 \
 **Every screenshot goes to your agent's model provider.** Control is off by default, and
 your agent's approval settings decide whether it asks before each action.
 
+## Speed
+
+A four-step task takes about 16 s with Codex, of which live-screen's own work is about 2 s.
+See the [latency benchmarks](docs/benchmarks.md).
+
 ## Full guide
 
 **[docs/guide.md](docs/guide.md)** covers every tool and setting, the stop control, private

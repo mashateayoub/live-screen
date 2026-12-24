@@ -11,6 +11,7 @@ from mcp.types import ToolAnnotations
 from Xlib import display
 
 from . import accessibility, windows
+from .timing import span
 from .control import HIDDEN as HIDDEN_WINDOW
 from .control import Control
 from .guard import SIZE, Guard, badge_position
@@ -69,10 +70,11 @@ async def see_screen(since: int = 0, timeout: float = 5) -> list:
     no change after `timeout` seconds (1-30).
     """
     timeout = max(1, min(timeout, 30))
-    frame = await anyio.to_thread.run_sync(look, since, timeout)
-    if frame is None:
-        return [f"No change since version {since}."]
-    data = await anyio.to_thread.run_sync(jpeg, frame.image, 1280)
+    with span("tool"), span("capture"):
+        frame = await anyio.to_thread.run_sync(look, since, timeout)
+        if frame is None:
+            return [f"No change since version {since}."]
+        data = await anyio.to_thread.run_sync(jpeg, frame.image, 1280)
     return [f"Screen version {frame.version}", Image(data=data, format="jpeg")]
 
 
@@ -83,28 +85,35 @@ async def zoom_screen(x: int, y: int, width: int, height: int) -> list:
     Coordinates are 0-1000 across and down the screen, from the top left.
     The right half is x=500, y=0, width=500, height=1000.
     """
-    frame = await anyio.to_thread.run_sync(look)
-    part = crop(frame.image, x, y, width, height)
-    data = await anyio.to_thread.run_sync(jpeg, part, 1600, 90)
+    with span("tool"), span("capture"):
+        frame = await anyio.to_thread.run_sync(look)
+        part = crop(frame.image, x, y, width, height)
+        data = await anyio.to_thread.run_sync(jpeg, part, 1600, 90)
     return [f"Screen version {frame.version}", Image(data=data, format="jpeg")]
 
 
 def act(action: Callable[[Control, Callable[[], None]], None]) -> list:
     """Run one guarded action and return the screen it led to."""
-    look()
-    with guard.action() as check:
-        before = look().version
-        control = Control(monitor_bounds(MONITOR), privacy)
-        try:
-            action(control, check)
-        finally:
-            control.close()
-        after = look(since=before, timeout=1)
-        if after:
-            time.sleep(0.15)  # let menus and pages finish drawing
-        result = look()
+    with span("tool"):
+        with span("capture"):
+            look()
+        with guard.action() as check:
+            with span("capture"):
+                before = look().version
+            control = Control(monitor_bounds(MONITOR), privacy)
+            try:
+                with span("action"):
+                    action(control, check)
+            finally:
+                control.close()
+            with span("settle"):  # waiting for the app to react
+                after = look(since=before, timeout=1)
+                if after:
+                    time.sleep(0.15)  # let menus and pages finish drawing
+            with span("capture"):
+                result = look()
+                data = jpeg(result.image, 1280)
     note = "The screen changed." if after else "No visible change. Do not assume it worked."
-    data = jpeg(result.image, 1280)
     return [f"{note} Screen version {result.version}", Image(data=data, format="jpeg")]
 
 
