@@ -18,8 +18,10 @@ import tempfile
 import time
 from pathlib import Path
 
+import mss
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import get_default_environment, stdio_client
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = "ping 123"
@@ -31,6 +33,7 @@ PROMPT = (
     f"live-screen tools see_screen, click and type_text: click the field, type '{TEXT}', "
     "click Send. Then reply with the single word done."
 )
+QUESTION = "What does the small window on the screen ask me to do? Answer in one short sentence."
 TOOLS = ["see_screen", "click", "type_text"]
 
 
@@ -81,7 +84,8 @@ async def run_tools(display: str, timing: Path) -> float:
 
 
 def agent_command(
-    agent: str, model: str | None, effort: str | None, env: dict[str, str]
+    agent: str, model: str | None, effort: str | None, env: dict[str, str], prompt: str = PROMPT,
+    image: Path | None = None,
 ) -> list[str]:
     server = [sys.executable, "-c", "from live_screen.server import main; main()"]
     if agent == "codex":
@@ -102,10 +106,12 @@ def agent_command(
             command += ["-c", f"{key}={json.dumps(value)}"]
         if model:
             command += ["--model", model]
-        return [*command, PROMPT]
+        if image:
+            command.append(f"--image={image}")
+        return [*command, prompt]
     config = {"mcpServers": {"live-screen": {"command": server[0], "args": server[1:], "env": env}}}
     command = [
-        "claude", "-p", PROMPT, "--output-format", "stream-json", "--verbose",
+        "claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
         "--strict-mcp-config", "--mcp-config", json.dumps(config),
         "--allowedTools", ",".join(f"mcp__live-screen__{t}" for t in TOOLS),
     ]  # fmt: skip
@@ -113,10 +119,11 @@ def agent_command(
 
 
 def run_agent(
-    agent: str, model: str | None, effort: str | None, display: str, timing: Path, work: Path
+    agent: str, model: str | None, effort: str | None, display: str, timing: Path, work: Path,
+    prompt: str = PROMPT, image: Path | None = None,
 ) -> float:
     """Returns seconds the agent spent on the task, without the program's start-up."""
-    command = agent_command(agent, model, effort, server_env(display, timing))
+    command = agent_command(agent, model, effort, server_env(display, timing), prompt, image)
     starts, ends = {"turn.started", "system"}, {"turn.completed", "result"}
     began = ended = None
     process = subprocess.Popen(
@@ -139,6 +146,14 @@ def run_agent(
     if began is None or ended is None:
         sys.exit(f"{agent} did not finish a turn (exit {process.returncode})")
     return ended - began
+
+
+def screenshot(display: str, path: Path) -> Path:
+    """What see_screen would have shown, saved to send along with the question."""
+    with mss.MSS(display=display) as session:
+        shot = session.grab(session.monitors[1])
+    Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX").save(path, quality=80)
+    return path
 
 
 def split(timing: Path, total: float) -> dict[str, float]:
@@ -176,7 +191,13 @@ def main() -> None:
     parser.add_argument("--model")
     parser.add_argument("--effort", help="codex reasoning effort, such as low")
     parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--ask", action="store_true", help="time one question instead of the task")
+    parser.add_argument(
+        "--attach", action="store_true", help="with --ask, send the screenshot (codex only)"
+    )
     args = parser.parse_args()
+    if args.attach and not (args.ask and args.agent == "codex"):
+        parser.error("--attach needs --ask and --agent codex")
 
     xvfb, display = start_xvfb()
     rows = []
@@ -198,14 +219,19 @@ def main() -> None:
                         total = asyncio.run(run_tools(display, timing))
                     else:
                         total = run_agent(
-                            args.agent, args.model, args.effort, display, timing, work
+                            args.agent, args.model, args.effort, display, timing, work,
+                            QUESTION if args.ask else PROMPT,
+                            screenshot(display, work / "screen.jpg") if args.attach else None,
                         )
                     time.sleep(0.3)
                     ok = sent.exists() and sent.read_text() == TEXT
                 finally:
                     window.terminate()
                     window.wait()
-                rows.append(split(timing, total) | {"ok": ok})
+                row = split(timing, total)
+                if args.ask:  # an answer given without seeing the screen doesn't count
+                    ok = args.attach or row["calls"] > 0
+                rows.append(row | {"ok": ok})
                 print(f"run {number}: {total:.2f}s {'ok' if ok else 'FAILED'}", file=sys.stderr)
     finally:
         xvfb.terminate()
