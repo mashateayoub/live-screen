@@ -18,6 +18,9 @@ PERSONA = (
 )
 
 
+PATIENCE = 60  # seconds to wait for a reply from Codex
+
+
 class CodexError(RuntimeError):
     pass
 
@@ -42,6 +45,13 @@ class Codex:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )  # fmt: skip
         threading.Thread(target=self._read, daemon=True).start()
+        try:
+            self._start(config, model)
+        except BaseException:  # Ctrl+C too: nobody else can close it yet
+            self.close()
+            raise
+
+    def _start(self, config: dict, model: str | None) -> None:
         self.call(
             "initialize",
             {
@@ -52,7 +62,6 @@ class Codex:
         self._write({"method": "initialized"})
         settings = {
             "ephemeral": True,
-            "sandbox": "read-only",
             "approvalPolicy": "never",
             "developerInstructions": PERSONA,
             "config": config,
@@ -61,7 +70,7 @@ class Codex:
             settings["model"] = model
         self._thread = self.call("thread/start", settings)["thread"]["id"]
 
-    def call(self, method: str, params: dict, timeout: float = 60) -> dict:
+    def call(self, method: str, params: dict, timeout: float | None = None) -> dict:
         reply: queue.Queue = queue.Queue()
         with self._lock:
             if self._gone:
@@ -71,7 +80,7 @@ class Codex:
             self._replies[number] = reply
         self._write({"method": method, "id": number, "params": params})
         try:
-            message = reply.get(timeout=timeout)
+            message = reply.get(timeout=timeout or PATIENCE)
         except queue.Empty:
             raise CodexError(f"Codex did not answer ({method}).") from None
         finally:
@@ -157,8 +166,11 @@ class Codex:
 
     def close(self) -> None:
         self._process.terminate()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            self._process.wait(5)
+        try:
+            self._process.wait(3)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
 
     def _write(self, message: dict) -> None:
         with self._lock:

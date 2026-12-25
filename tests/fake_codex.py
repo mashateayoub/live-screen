@@ -1,10 +1,14 @@
 """Stands in for `codex app-server`: enough of its protocol to test the voice client."""
 
 import json
+import signal
 import sys
 
 log = open(sys.argv[1], "a")
 turn = 0
+problem = sys.argv[2] if len(sys.argv) > 2 else None
+if problem == "hang":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # and won't go quietly
 
 
 def send(**message):
@@ -33,6 +37,10 @@ for line in sys.stdin:
     method, id = message.get("method"), message.get("id")
     if method == "initialize":
         send(id=id, result={})
+    elif method == "thread/start" and problem == "refuse":
+        send(id=id, error={"code": 1, "message": "not signed in"})
+    elif method == "thread/start" and problem == "hang":
+        pass
     elif method == "thread/start":
         send(id=id, result={"thread": {"id": "t1"}})
     elif method == "mcpServer/tool/call":

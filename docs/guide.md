@@ -133,8 +133,8 @@ example `LIVE_SCREEN_HIDE="1password,bitwarden,bank"`.
 
 For every matching window:
 
-- It is painted **black** in every image, before the image is stored or sent. If it moves
-  while the picture is taken, both its old and new positions are covered. If the window
+- It is painted **black** in every image, before the image is stored or sent. While it is
+  moving, live-screen waits for it to stop, and if it doesn't within a second, or the window
   list can't be read, the whole frame is black.
 - The agent cannot click or scroll on it, type or press keys while it has focus, bring it
   forward, or start the app. The refusal tells it not to try another way.
@@ -166,6 +166,9 @@ screen" if it doesn't think to.
 
 With more than one monitor, every picture says which one it shows, and the window list
 says which monitor each window is on.
+
+If you resize or rearrange monitors, the picture follows, and an action aimed at the old
+picture is refused until the agent looks again.
 
 It can see any of your monitors this way, so to keep something from it use
 `LIVE_SCREEN_HIDE` rather than relying on which monitor it is on.

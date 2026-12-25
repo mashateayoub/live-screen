@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import time
 from collections.abc import Callable
 
 from PIL import Image, ImageDraw
@@ -10,6 +11,8 @@ from Xlib import X, Xatom, display
 from live_screen import windows
 
 Rect = tuple[int, int, int, int]  # left, top, right, bottom in screen pixels
+STILL = 0.15  # seconds a hidden window must have stayed put
+PATIENCE = 1.0  # seconds to wait for that before blanking the picture
 
 
 class Private(PermissionError):
@@ -135,9 +138,10 @@ def private_grabber(
 ) -> Callable[[], Callable[[], Image.Image]]:
     """Black out hidden windows in every frame, before it is stored or sent anywhere.
 
-    Window positions are read before and after the grab, so a window that moves
-    while the picture is taken is covered in both places. If the window list can't
-    be read, the whole frame is blanked rather than risk showing a hidden app.
+    While a hidden window is moving it could be drawn anywhere between two positions,
+    and the desktop may draw it late. So a picture only counts if hidden windows stayed
+    where they were during it and for a moment before. If they won't keep still, or the
+    window list can't be read, the whole frame is blanked rather than risk showing one.
     """
     if not privacy:
         return make_grabber
@@ -159,16 +163,28 @@ def private_grabber(
             close()
             raise
 
+        known: list[Rect] = []  # where hidden windows were last seen, and since when
+        since = float("-inf")
+
         def private() -> Image.Image:
-            try:
-                before = privacy.rects(d)
-                image = grab()
-                rects = before + privacy.rects(d)
-            except Exception:
-                image = grab()
-                return Image.new("RGB", image.size)
-            privacy.mask(image, (left, top), rects)
-            return image
+            nonlocal known, since
+            give_up = time.monotonic() + PATIENCE
+            while True:
+                try:
+                    before = privacy.rects(d)
+                    began = time.monotonic()
+                    image = grab()
+                    after = privacy.rects(d)
+                except Exception:
+                    return Image.new("RGB", grab().size)
+                if before == after == known and began - since >= STILL:
+                    privacy.mask(image, (left, top), known)
+                    return image
+                if before != after or after != known:
+                    known, since = after, time.monotonic()
+                if time.monotonic() > give_up:
+                    return Image.new("RGB", image.size)
+                time.sleep(0.02)
 
         private.close = close
         return private
