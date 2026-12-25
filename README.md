@@ -37,6 +37,9 @@ your agent's approval settings decide whether it asks before each action.
 A four-step task takes about 16 s with Codex, of which live-screen's own work is about 2 s.
 See the [latency benchmarks](docs/benchmarks.md).
 
+**[Talk to it](docs/voice.md):** ask Codex about your screen by voice, with speech handled on
+your computer.
+
 ## Full guide
 
 **[docs/guide.md](docs/guide.md)** covers every tool and setting, the stop control, private

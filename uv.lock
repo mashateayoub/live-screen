@@ -597,31 +597,32 @@ dependencies = [
     { name = "python-xlib" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
+[package.optional-dependencies]
 voice = [
     { name = "faster-whisper" },
     { name = "kokoro-onnx" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "anyio", specifier = ">=4.16.0" },
+    { name = "faster-whisper", marker = "extra == 'voice'", specifier = ">=1.2.1" },
     { name = "jeepney", specifier = ">=0.9.0" },
+    { name = "kokoro-onnx", marker = "extra == 'voice'", specifier = ">=0.6.1" },
     { name = "mcp", specifier = "<2" },
     { name = "mss", specifier = ">=10.2.0" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "python-xlib", specifier = ">=0.33" },
 ]
+provides-extras = ["voice"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
-voice = [
-    { name = "faster-whisper", specifier = ">=1.2.1" },
-    { name = "kokoro-onnx", specifier = ">=0.6.1" },
-]
 
 [[package]]
 name = "mcp"

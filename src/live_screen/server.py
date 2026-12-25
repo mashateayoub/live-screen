@@ -163,13 +163,32 @@ async def zoom_screen(x: int, y: int, width: int, height: int) -> list:
     return [title, Image(data=data, format="jpeg")]
 
 
-def act(action: Callable[[Control, Callable[[], None]], None]) -> list:
+Action = Callable[[Control, Callable[[], None]], None]
+
+
+async def perform(action: Action) -> list:
+    """Run an action, and stop it part-way if the agent cancels the call."""
+    cancelled = threading.Event()
+    try:
+        return await anyio.to_thread.run_sync(act, action, cancelled, abandon_on_cancel=True)
+    finally:
+        cancelled.set()  # does nothing unless the action is still going
+
+
+def act(action: Action, cancelled: threading.Event) -> list:
     """Run one guarded action and return the screen it led to."""
     with view_lock:
         with span("tool"):
             with span("capture"):
                 look()
-            with guard.action() as check:
+            with guard.action() as allowed:
+
+                def check() -> None:
+                    if cancelled.is_set():
+                        raise RuntimeError("The agent cancelled this action.")
+                    allowed()
+
+                check()  # it may have been waiting its turn for a while
                 with span("capture"):
                     before = look().version
                 control = Control(bounds(), privacy)
@@ -195,7 +214,7 @@ async def move_pointer(x: float, y: float) -> list:
 
     Coordinates are 0-1000 across and down the screen, from the top left.
     """
-    return await anyio.to_thread.run_sync(act, lambda c, check: c.move(x, y, check))
+    return await perform(lambda c, check: c.move(x, y, check))
 
 
 async def click(x: float, y: float, button: str = "left", count: int = 1) -> list:
@@ -205,8 +224,8 @@ async def click(x: float, y: float, button: str = "left", count: int = 1) -> lis
     Use count=2 to double-click. Buttons are left, middle and right. Ask the
     user before buying, sending, deleting or agreeing to anything.
     """
-    return await anyio.to_thread.run_sync(
-        act, lambda c, check: c.click(x, y, check, button, count)
+    return await perform(
+        lambda c, check: c.click(x, y, check, button, count)
     )
 
 
@@ -215,8 +234,8 @@ async def scroll(x: float, y: float, amount: int) -> list:
 
     Coordinates are 0-1000 across and down the screen, from the top left.
     """
-    return await anyio.to_thread.run_sync(
-        act, lambda c, check: c.scroll(x, y, amount, check)
+    return await perform(
+        lambda c, check: c.scroll(x, y, amount, check)
     )
 
 
@@ -226,7 +245,7 @@ async def type_text(text: str) -> list:
     A newline presses Enter, which may submit a form or send a message. Never
     type passwords or other secrets.
     """
-    return await anyio.to_thread.run_sync(act, lambda c, check: c.type(text, check))
+    return await perform(lambda c, check: c.type(text, check))
 
 
 async def press_keys(keys: str) -> list:
@@ -236,7 +255,7 @@ async def press_keys(keys: str) -> list:
     instead of shortcuts. If nothing visible happens, don't try other shortcuts
     at random: look again, or tell the user.
     """
-    return await anyio.to_thread.run_sync(act, lambda c, check: c.press(keys, check))
+    return await perform(lambda c, check: c.press(keys, check))
 
 
 async def list_windows() -> str:
@@ -270,7 +289,7 @@ async def focus_window(name: str) -> list:
     Match part of the app or window title. If you don't see it, it may be on
     another monitor: check list_monitors and see_screen(monitor=...).
     """
-    return await anyio.to_thread.run_sync(act, lambda c, check: c.focus(name, check))
+    return await perform(lambda c, check: c.focus(name, check))
 
 
 async def open_app(name: str) -> list:
@@ -280,7 +299,7 @@ async def open_app(name: str) -> list:
     Only apps with a desktop entry can be started. If you don't see it, it may be
     on another monitor: check list_monitors and see_screen(monitor=...).
     """
-    return await anyio.to_thread.run_sync(act, lambda c, check: c.open_app(name, check))
+    return await perform(lambda c, check: c.open_app(name, check))
 
 
 listed: dict[str, accessibility.Item] = {}  # what the last list_controls showed
@@ -345,7 +364,7 @@ async def click_control(id: str, button: str = "left") -> list:
         c.click((x - left) * 1000 / width, (y - top) * 1000 / height, check, button, verify=still_there)
 
     try:
-        return await anyio.to_thread.run_sync(act, go)
+        return await perform(go)
     except accessibility.Stale as error:
         listed.clear()
         return [f"{error} Call list_controls again."]

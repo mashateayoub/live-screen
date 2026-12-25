@@ -1,4 +1,30 @@
-# Voice: what it's built from, and how fast it is
+# Voice
+
+Talk with Codex about what is on your screen. In the project folder:
+
+    uv run --extra voice live-screen-talk --hear-only   # check it understands you first
+    uv run --extra voice live-screen-talk               # it can look, but not touch
+    uv run --extra voice live-screen-talk --control     # it can use the mouse and keyboard
+
+You need Codex signed in, and `parec` and `pacat` (package `pulseaudio-utils`). The
+first start downloads about 500 MB of speech models. Just speak; press Ctrl+C to quit.
+
+- **Interrupt it** by talking. It goes quiet at once, and answers what you say next.
+- **Stop it** with "stop", "cancel", "never mind" or "enough". That also halts an action
+  part-way through, within a second or two: the words have to be recognised first. For
+  an instant stop, move the mouse ([stopping the agent](guide.md#stopping-the-agent)).
+- **Without headphones** add `--no-interrupt`, or it will hear and answer itself. You
+  then can't talk over it.
+- **If it mishears you**, try `--whisper small.en`: about 2 s slower. For other languages
+  `--whisper small` may work, but it still speaks with an English voice.
+
+While it runs, **everything said near the microphone is turned into text on your computer
+and sent to Codex** with a picture of your screen. Private apps stay hidden as usual
+(`LIVE_SCREEN_HIDE`). It can use only live-screen, not your other Codex tools, and can't
+change files. With `--control` there are no permission prompts; it is told to ask you
+before sending, buying or deleting, but that is an instruction, not a lock.
+
+# How it's built
 
 ## Decision (#8)
 
@@ -54,23 +80,30 @@ a real microphone. **Accuracy with your voice is not yet known.**
 Times are medians for the whole turn. Each run started a new `codex exec`. The question
 is trivial and the screen nearly empty; one answer of each kind was read and was correct.
 
-## What a spoken question should cost
+## A whole spoken conversation
+
+Measured by listening, 2026-12-25: a synthetic voice asks through a virtual microphone,
+and the reply is timed when it is heard. Two runs, `gpt-6.2-sol`, nearly empty screen.
+
+| | |
+| --- | --- |
+| You stop talking, then hear a reply (5 questions a run) | median 4.2 s and 4.8 s, slowest 7.5 s |
+| You start talking, then it is silent (6 times) | 0.34 to 0.52 s |
+| "Click the field, type hello, click send" | done, after it asked and was told yes |
+
+This includes the 0.6 s of silence it waits for before deciding you have finished.
+**Not yet tested with a real person or microphone.**
+
+## The estimate before it was built
 
 Adding the medians: noticing you stopped talking (assumed 0.5, not measured) + hearing
 0.9 + thinking 2.1 + first spoken sentence 0.8 = **about 4 seconds**, against about 9
 if Codex has to ask for the screen. A task with several clicks takes longer
 ([benchmarks](benchmarks.md): 16 s for four tool calls).
 
-## What this means for #9
-
-- Send a screenshot with each question. It must be the same picture `see_screen` gives,
-  with private windows blacked out and the badge showing.
-- Speak Codex's first short message ("I'll check the window") while it works.
-- Use `gpt-6.2-sol` at low effort. `gpt-6-luna` was no faster with the picture attached.
-- Test with real speech early.
-
 ## Run it yourself
 
-    uv run --group voice python bench/voice.py                  # downloads about 1 GB once
+    uv run --extra voice python bench/voice.py                  # downloads about 1 GB once
     uv run python bench/run.py --agent codex --ask              # uses your Codex plan
     uv run python bench/run.py --agent codex --ask --attach
+    uv run --extra voice python bench/talk.py                   # a whole conversation
