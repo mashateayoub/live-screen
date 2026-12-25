@@ -1,6 +1,6 @@
 """Time open-source speech-to-text and speech output on this CPU.
 
-    uv run --group voice python bench/voice.py
+    uv run --extra voice python bench/voice.py
 
 Kokoro speaks the test sentences and Whisper transcribes them back, so no microphone
 is used and nothing leaves the machine after the first model download. A synthetic

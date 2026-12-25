@@ -13,4 +13,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: sudo apt-get update && sudo apt-get install -y xvfb x11-xserver-utils dbus at-spi2-core python3-gi gir1.2-gtk-3.0
-      - run: uv run --locked pytest -v
+      - run: uv run --locked --extra voice pytest -v
