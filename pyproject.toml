@@ -24,3 +24,7 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+voice = [
+    "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.6.1",
+]
