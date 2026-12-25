@@ -47,7 +47,9 @@ privacy = Privacy.from_env()
 
 current = MONITOR  # the monitor being watched; use_monitor changes it
 view_lock = threading.RLock()  # an action stays on one monitor from start to finish
-switches = 0  # how often the watched monitor has changed
+switches = 0  # how often the watched monitor, or its shape, has changed
+pictured: int | None = None  # `switches` when the agent last got a picture
+watched: tuple[int, int, int, int] | None = None  # the area capture was started for
 
 
 def bounds() -> tuple[int, int, int, int]:
@@ -71,18 +73,23 @@ guard = Guard(watching=lambda: screen.running, area=bounds)
 
 def use_monitor(number: int) -> None:
     """Point capture, input and the badge at another monitor."""
-    global current, switches
+    global current, switches, watched
     monitor_bounds(number)  # refuse a monitor that isn't there before changing anything
     with view_lock:
         if number != current:
             current = number
+            watched = bounds()
             switches += 1
             screen.switch()
             guard.relocate()
 
 
 def heading(version: int) -> str:
-    """What a picture is of, so the agent knows there are other screens."""
+    """What a picture is of, so the agent knows there are other screens.
+
+    Call with view_lock held, for every picture given to the agent."""
+    global pictured
+    pictured = switches
     total = len(monitor_list())
     if total < 2:
         return f"Screen version {version}"
@@ -92,8 +99,23 @@ def heading(version: int) -> str:
     )
 
 
+def follow() -> None:
+    """Start capture again if the monitor was resized or moved, so that pictures, the
+    badge and clicks all use the same area."""
+    global switches, watched
+    with view_lock:
+        area = bounds()
+        if watched and area != watched:
+            switches += 1
+            _badge_in_image.cache_clear()
+            screen.switch()
+            guard.relocate()
+        watched = area
+
+
 def look(since: int = 0, timeout: float = 5) -> Frame | None:
     """Read the screen with the badge already showing, so it isn't seen as a change."""
+    follow()
     screen.start()
     guard.show()
     return screen.read(since, timeout)
@@ -181,6 +203,11 @@ def act(action: Action, cancelled: threading.Event) -> list:
         with span("tool"):
             with span("capture"):
                 look()
+                if pictured not in (None, switches):
+                    raise RuntimeError(
+                        "The monitor changed size or position since your last picture. "
+                        "Nothing was done. Look again first."
+                    )
             with guard.action() as allowed:
 
                 def check() -> None:
@@ -191,7 +218,7 @@ def act(action: Action, cancelled: threading.Event) -> list:
                 check()  # it may have been waiting its turn for a while
                 with span("capture"):
                     before = look().version
-                control = Control(bounds(), privacy)
+                control = Control(watched, privacy)
                 try:
                     with span("action"):
                         action(control, check)

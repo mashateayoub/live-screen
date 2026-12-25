@@ -1,10 +1,12 @@
+import itertools
 import time
 
 import pytest
 from PIL import Image
 from Xlib import X, Xatom
 
-from live_screen.control import Control
+from live_screen.control import Control, Keyboard
+from live_screen.guard import Paused
 from live_screen.privacy import Privacy, Private, private_grabber
 from test_windows import allow, make_window
 
@@ -49,18 +51,39 @@ def test_matches_app_name_too(x11, desktop):
     assert image.getpixel((200, 150)) == (0, 0, 0)
 
 
-def test_a_window_that_moves_mid_grab_is_covered_in_both_places(x11, desktop):
+def test_a_moving_window_is_never_shown(x11, desktop):
+    """It could be anywhere between where it was before and after the picture."""
     bank, _ = desktop
-    privacy = Privacy(["banking"])
+    moves = iter(range(110, 150, 10))
 
     def grab():
-        bank.configure(x=700, y=500)  # moves while the picture is taken
+        position = next(moves, None)
+        if position:  # dragged diagonally while the first four pictures are taken
+            bank.configure(x=position, y=position)
+            x11.sync()
+        image = white_screen()
+        image.putpixel((0, 0), (0, 0, 1) if position else (255, 255, 255))
+        return image
+
+    image = private_grabber(lambda: grab, Privacy(["banking"]), lambda: (0, 0))()()
+    assert image.getpixel((0, 0)) == (255, 255, 255)  # taken after it came to rest
+    assert image.getpixel((150, 150)) == (0, 0, 0)
+    assert image.getpixel((600, 350)) == (255, 255, 255)
+
+
+def test_a_window_that_will_not_stay_still_blanks_the_picture(x11, desktop):
+    bank, _ = desktop
+    positions = itertools.cycle((100, 110))
+
+    def grab():
+        bank.configure(x=next(positions))
         x11.sync()
         return white_screen()
 
-    image = private_grabber(lambda: grab, privacy, lambda: (0, 0))()()
-    assert image.getpixel((200, 150)) == (0, 0, 0)  # where it was
-    assert image.getpixel((750, 550)) == (0, 0, 0)  # where it went
+    began = time.monotonic()
+    image = private_grabber(lambda: grab, Privacy(["banking"]), lambda: (0, 0))()()
+    assert image.getcolors() == [(1280 * 800, (0, 0, 0))]
+    assert time.monotonic() - began < 2
 
 
 def test_frame_is_blanked_if_windows_cannot_be_read(x11, desktop, monkeypatch):
@@ -224,3 +247,56 @@ def test_button_events_recheck_the_pointer_after_the_move(x11, desktop, monkeypa
             control.scroll(500, 400, 3, allow)
     finally:
         control.close()
+
+
+@pytest.mark.parametrize("act", [lambda c, ok: c.click(500, 400, ok), lambda c, ok: c.scroll(500, 400, 3, ok)])
+def test_nothing_is_pressed_if_stopped_during_the_privacy_check(x11, desktop, act):
+    control = Control((0, 0, 1280, 800), Privacy(["banking"]))
+    pressed, stopped = [], False
+    control._press = pressed.append
+    look = control._pointer_not_private
+
+    def slow_look():
+        nonlocal stopped
+        look()
+        stopped = True  # the user grabs the mouse while windows are being read
+
+    def check():
+        if stopped:
+            raise Paused("stopped")
+
+    control._pointer_not_private = slow_look
+    try:
+        with pytest.raises(Paused):
+            act(control, check)
+        assert pressed == []
+    finally:
+        control.close()
+
+
+def test_borrowed_key_is_not_typed_into_an_app_that_took_focus_meanwhile(
+    x11, desktop, monkeypatch
+):
+    bank, notes = desktop
+    root, active = x11.screen().root, x11.intern_atom("_NET_ACTIVE_WINDOW")
+    root.change_property(active, Xatom.WINDOW, 32, [notes.id])
+    x11.sync()
+    control = Control((0, 0, 1280, 800), Privacy(["banking"]))
+    typed = []
+    control._tap = lambda code, held: typed.append(code)
+    borrow = Keyboard._borrow
+
+    def slow_borrow(self, symbol):
+        borrow(self, symbol)
+        root.change_property(active, Xatom.WINDOW, 32, [bank.id])
+        x11.sync()
+
+    monkeypatch.setattr(Keyboard, "_borrow", slow_borrow)
+    try:
+        with pytest.raises(Private):
+            control.type("中", allow)  # on no keyboard layout here
+        assert typed == []
+    finally:
+        control.close()
+        root.delete_property(active)
+        x11.sync()

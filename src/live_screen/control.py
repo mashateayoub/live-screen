@@ -98,16 +98,16 @@ class Control:
         duration = glide_time(math.hypot(dx, dy)) if dx or dy else 0
         began = time.monotonic()
         while (elapsed := time.monotonic() - began) < duration:
-            check()
             part = ease(elapsed / duration)
             x, y = start.root_x + round(dx * part), start.root_y + round(dy * part)
             if not leaving and self._privacy.covers(self._d, x, y):
                 raise Private(HIDDEN)  # a hidden window opened or moved onto the path
+            check()  # last, because reading windows takes time and the user may stop us
             self._input(X.MotionNotify, x=x, y=y)
             time.sleep(STEP)
-        check()
         if not leaving and self._privacy.covers(self._d, end_x, end_y):
             raise Private(HIDDEN)
+        check()
         self._input(X.MotionNotify, x=end_x, y=end_y)
 
     def click(
@@ -129,8 +129,8 @@ class Control:
         if verify:
             verify()  # hovering can rename or move what is under the pointer
         for _ in range(count):
-            check()
             self._pointer_not_private()
+            check()
             self._press(BUTTONS[button])
             time.sleep(0.04)
 
@@ -139,8 +139,8 @@ class Control:
             raise ValueError("amount must be 1-30 down, or -1 to -30 up")
         self.move(x, y, check)
         for _ in range(abs(amount)):
-            check()
             self._pointer_not_private()
+            check()
             self._press(5 if amount > 0 else 4)
             time.sleep(0.015)
 
@@ -166,9 +166,11 @@ class Control:
         try:
             for char in text:
                 check()
-                self._not_private()  # focus can change while typing
                 code, shifted = keys.for_char(char)
-                check()  # borrowing a spare key takes time; the user may have stopped us
+                # Borrowing a spare key takes time: focus may have changed, or the user
+                # may have stopped us.
+                self._not_private()
+                check()
                 self._tap(code, [shift] if shifted else [])
                 time.sleep(0.008)
         finally:
@@ -203,6 +205,7 @@ class Control:
         if shifted:
             wanted.add("Shift_L")
         held = [keys.find(XK.string_to_keysym(n))[0] for n in sorted(wanted)]
+        self._not_private()  # reading the keyboard takes time
         check()
         self._tap(code, held)
 

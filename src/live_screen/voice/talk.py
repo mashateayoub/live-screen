@@ -17,6 +17,14 @@ from .mouth import Mouth, Sentences, Speaker, Voice
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "live-screen/voice"
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
+# Codex's own ways to reach files, the web, other apps and other agents. "read-only" alone
+# would still let it read any file and say what is in it, past the hidden-apps filter.
+OFF = [
+    "shell_tool", "unified_exec", "view_image", "image_generation", "apps", "plugins",
+    "browser_use", "in_app_browser", "computer_use", "multi_agent", "multi_agent_v2",
+    "memories", "goals",
+]  # fmt: skip
+COMMAND = ["codex", "app-server", *(word for name in OFF for word in ("--disable", name))]
 STOP = re.compile(
     r"((ok|okay|no|please|just) )*(stop|cancel|enough|quiet|be quiet|shut up|never ?mind)"
     r"( (it|that|now|please|talking|stop))*"
@@ -119,6 +127,11 @@ def codex_config(control: bool) -> dict:
     env["LIVE_SCREEN_CONTROL"] = "1" if control else "0"
     return {
         **{f"mcp_servers.{name}.enabled": False for name in others if name != "live-screen"},
+        "web_search": "disabled",
+        "agents.enabled": False,
+        # And if a tool that touches files is ever left on, it can't read any of yours.
+        "default_permissions": "live-screen-voice",
+        "permissions.live-screen-voice.filesystem": {":minimal": "read"},
         "mcp_servers.live-screen.enabled": True,
         "mcp_servers.live-screen.command": sys.executable,
         "mcp_servers.live-screen.args": ["-c", "from live_screen.server import main; main()"],
@@ -166,8 +179,10 @@ def main() -> None:
             control = args.control or os.environ.get("LIVE_SCREEN_CONTROL") == "1"
             voice = Voice(fetch("kokoro-v1.0.onnx"), fetch("voices-v1.0.bin"), args.voice)
             mouth = Mouth(voice, Speaker(device=args.speaker))
-            command = ["codex", "app-server", "--disable", "plugins", "--disable", "apps"]
-            codex = Codex(command, codex_config(control), args.model)
+            # An empty folder, so no project's own Codex settings add tools back.
+            folder = CACHE / "empty"
+            folder.mkdir(parents=True, exist_ok=True)
+            codex = Codex(COMMAND, codex_config(control), args.model, cwd=str(folder))
             conversation = Conversation(transcribe, codex, mouth, show)
             print("What you say is turned into text here, then sent to Codex with your screen.")
             print("It can use your mouse and keyboard." if control else "It can only look.")

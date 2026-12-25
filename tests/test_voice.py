@@ -1,6 +1,7 @@
 """Voice, without a microphone, speech models or Codex: those are replaced by fakes."""
 
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -10,10 +11,11 @@ import pytest
 
 np = pytest.importorskip("numpy", reason="needs the voice extra")
 
+from live_screen.voice import brain  # noqa: E402
 from live_screen.voice.brain import Codex, CodexError  # noqa: E402
 from live_screen.voice.ears import CHUNK, Ended, Endpointer, Started  # noqa: E402
 from live_screen.voice.mouth import Mouth, Sentences  # noqa: E402
-from live_screen.voice.talk import Conversation  # noqa: E402
+from live_screen.voice.talk import COMMAND, Conversation, codex_config  # noqa: E402
 
 FAKE = Path(__file__).with_name("fake_codex.py")
 
@@ -194,9 +196,37 @@ def test_question_is_sent_with_the_screen(codex):
     assert images == ["data:image/jpeg;base64,QUJD"]
 
 
-def test_session_cannot_write_files_or_ask_for_more(codex):
+def test_only_live_screen_is_reachable(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text(
+        '[mcp_servers.mail]\ncommand = "mail"\n[mcp_servers.live-screen]\ncommand = "x"\n'
+    )
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    config = codex_config(control=False)
+    assert config["mcp_servers.mail.enabled"] is False
+    assert config["mcp_servers.live-screen.enabled"] is True
+    assert config["mcp_servers.live-screen.env"]["LIVE_SCREEN_CONTROL"] == "0"
+    assert config["web_search"] == "disabled" and config["agents.enabled"] is False
+    assert config[f"permissions.{config['default_permissions']}.filesystem"] == {":minimal": "read"}
+    off = {COMMAND[i + 1] for i, word in enumerate(COMMAND) if word == "--disable"}
+    assert {"shell_tool", "unified_exec", "view_image", "apps", "plugins"} <= off
+
+
+@pytest.mark.parametrize("problem", ["refuse", "hang"])
+def test_failed_start_leaves_no_process(tmp_path, monkeypatch, problem):
+    started = []
+    real = subprocess.Popen
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda *a, **k: started.append(real(*a, **k)) or started[-1]
+    )
+    monkeypatch.setattr(brain, "PATIENCE", 0.5)
+    with pytest.raises(CodexError):
+        Codex([sys.executable, str(FAKE), str(tmp_path / "log"), problem], config={})
+    assert started[0].poll() is not None
+
+
+def test_requests_for_permission_are_refused(codex):
     start = next(m for m in codex.log() if m["method"] == "thread/start")["params"]
-    assert start["sandbox"] == "read-only" and start["approvalPolicy"] == "never"
+    assert start["approvalPolicy"] == "never" and "sandbox" not in start
     heard = []
     codex.ask("approve this", heard.append)
     assert "".join(heard).split() == ["refused"]

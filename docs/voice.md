@@ -20,9 +20,10 @@ first start downloads about 500 MB of speech models. Just speak; press Ctrl+C to
 
 While it runs, **everything said near the microphone is turned into text on your computer
 and sent to Codex** with a picture of your screen. Private apps stay hidden as usual
-(`LIVE_SCREEN_HIDE`). It can use only live-screen, not your other Codex tools, and can't
-change files. With `--control` there are no permission prompts; it is told to ask you
-before sending, buying or deleting, but that is an instruction, not a lock.
+(`LIVE_SCREEN_HIDE`). Of the tools that reach your computer, it gets only live-screen:
+Codex's shell, file, web and helper-agent tools, and your other MCP servers, are turned
+off, and it is not allowed to read your files. With `--control` there are no permission
+prompts; it is told to ask you before sending, buying or deleting, but that is an instruction, not a lock.
 
 # How it's built
 
@@ -93,6 +94,9 @@ and the reply is timed when it is heard. Two runs, `gpt-6.2-sol`, nearly empty s
 
 This includes the 0.6 s of silence it waits for before deciding you have finished.
 **Not yet tested with a real person or microphone.**
+
+It slows down when the computer is busy, because speech is handled on the processor: a
+third run beside another project's tests had a median of 9.5 s.
 
 ## The estimate before it was built
 
