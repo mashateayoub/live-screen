@@ -101,6 +101,9 @@ def monitor_list() -> list[tuple[int, int, int, int]]:
         return [(m["left"], m["top"], m["width"], m["height"]) for m in session.monitors[1:]]
 
 
+SLOW = 5  # extra seconds a capture may take before it counts as broken
+
+
 @dataclass(frozen=True)
 class Frame:
     image: Image.Image
@@ -167,6 +170,7 @@ class LiveScreen:
         """Return a frame grabbed after this call began.
 
         With `since`, wait for a version newer than it, or return None on timeout.
+        The timeout is for the change: a capture that is merely slow gets longer.
         """
         with self._cond:
             called = time.monotonic()
@@ -178,14 +182,19 @@ class LiveScreen:
                     or (self._grabbed_at >= called and self._version > since),
                     timeout,
                 )
+                if not ready and self._grabbed_at < called:
+                    self._cond.wait_for(
+                        lambda: self._error or self._grabbed_at >= called, SLOW
+                    )
+                    ready = self._version > since
             finally:
                 self._waiting -= 1
                 self._last_used = time.monotonic()
             if self._error:
                 raise RuntimeError(f"Screen capture failed: {self._error}")
+            if self._grabbed_at < called:
+                raise RuntimeError("Screen capture timed out")
             if not ready:
-                if self._grabbed_at < called:
-                    raise RuntimeError("Screen capture timed out")
                 return None
             return Frame(self._image, self._version)
 

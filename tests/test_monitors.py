@@ -239,13 +239,16 @@ def test_picture_is_named_correctly_if_the_monitor_changes_while_reading(monitor
         server.use_monitor(1)
 
 
-def test_a_monitor_that_changes_shape_is_followed(monitors):
+@pytest.mark.parametrize("between", [None, "list_controls"])
+def test_a_monitor_that_changes_shape_is_followed(monitors, between):
     async def check(session):
         assert picture(await session.call_tool("see_screen", {"monitor": 2})).size == (640, 480)
         name = monitors.get_display_name()
         for command in (["--delmonitor", "right"], ["--setmonitor", "right", "400/100x300/75+900+50", "none"]):
             subprocess.run(["xrandr", "-d", name, *command], check=True)
 
+        if between:  # notices the change, but shows the agent no picture
+            await session.call_tool(between, {})
         # The agent aimed at the old picture, so this would land somewhere else.
         refused = await session.call_tool("click", {"x": 500, "y": 500})
         assert refused.isError and "changed" in refused.content[0].text

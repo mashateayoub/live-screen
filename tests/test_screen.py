@@ -211,3 +211,16 @@ def test_switching_closes_the_old_grabber_and_reads_from_the_new_one():
     assert second.image.getpixel((5, 5)) == (255, 0, 0)
     assert second.version > first.version
     assert closed.wait(2)
+
+
+def test_a_slow_capture_is_waited_for_however_short_the_timeout():
+    """The timeout is for a change to happen, not for taking the picture."""
+
+    def slow():
+        time.sleep(0.6)  # such as while a hidden window is moving
+        return Image.new("RGB", (64, 64), "white")
+
+    screen = LiveScreen(lambda: slow)
+    first = screen.read()
+    time.sleep(0.1)  # the next capture is under way, so it is too old to use
+    assert screen.read(since=first.version, timeout=0.2) is None  # no change, and no error

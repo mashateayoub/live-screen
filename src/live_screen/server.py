@@ -48,6 +48,7 @@ privacy = Privacy.from_env()
 current = MONITOR  # the monitor being watched; use_monitor changes it
 view_lock = threading.RLock()  # an action stays on one monitor from start to finish
 switches = 0  # how often the watched monitor, or its shape, has changed
+pictured: int | None = None  # `switches` when the agent last got a picture
 watched: tuple[int, int, int, int] | None = None  # the area capture was started for
 
 
@@ -84,7 +85,11 @@ def use_monitor(number: int) -> None:
 
 
 def heading(version: int) -> str:
-    """What a picture is of, so the agent knows there are other screens."""
+    """What a picture is of, so the agent knows there are other screens.
+
+    Call with view_lock held, for every picture given to the agent."""
+    global pictured
+    pictured = switches
     total = len(monitor_list())
     if total < 2:
         return f"Screen version {version}"
@@ -197,9 +202,8 @@ def act(action: Action, cancelled: threading.Event) -> list:
     with view_lock:
         with span("tool"):
             with span("capture"):
-                before = switches
                 look()
-                if switches != before:
+                if pictured not in (None, switches):
                     raise RuntimeError(
                         "The monitor changed size or position since your last picture. "
                         "Nothing was done. Look again first."
