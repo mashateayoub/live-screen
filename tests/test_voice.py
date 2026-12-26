@@ -1,6 +1,7 @@
 """Voice, without a microphone, speech models or Codex: those are replaced by fakes."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -14,6 +15,7 @@ np = pytest.importorskip("numpy", reason="needs the voice extra")
 from live_screen.voice import brain  # noqa: E402
 from live_screen.voice.brain import Codex, CodexError  # noqa: E402
 from live_screen.voice.ears import CHUNK, Ended, Endpointer, Started  # noqa: E402
+from live_screen.voice.echo import EchoCanceller, find  # noqa: E402
 from live_screen.voice.mouth import Mouth, Sentences  # noqa: E402
 from live_screen.voice.talk import COMMAND, Conversation, codex_config  # noqa: E402
 
@@ -173,6 +175,61 @@ def test_held_mouth_waits():
     assert until(lambda: player.played == ["later"])
 
 
+# Not hearing itself
+
+
+@pytest.fixture
+def pactl(tmp_path, monkeypatch):
+    """A pactl that writes down what it is asked. Returns what it was asked so far."""
+    log = tmp_path / "pactl.log"
+    log.touch()
+    script = tmp_path / "pactl"
+    script.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$1" = load-module ] && echo 42\nexit 0\n')
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+
+    def asked():
+        return log.read_text().splitlines()
+
+    asked.script = script
+    return asked
+
+
+def test_echo_canceller_sits_between_us_and_the_devices(pactl):
+    echo = EchoCanceller("my_mic", "my_speaker")
+    [load] = pactl()
+    assert load.startswith("load-module module-echo-cancel aec_method=webrtc ")
+    words = load.split()
+    assert "source_master=my_mic" in words and "sink_master=my_speaker" in words
+    assert f"source_name={echo.microphone}" in words and f"sink_name={echo.speaker}" in words
+    echo.close()
+    assert pactl()[1:] == ["unload-module 42"]
+
+
+def test_echo_canceller_follows_the_default_devices(pactl):
+    EchoCanceller(None, None)
+    assert "master" not in pactl()[0]
+
+
+@pytest.mark.parametrize("script", ["#!/bin/sh\necho 'Failure: No such entity' >&2\nexit 1\n", None])
+def test_no_echo_canceller_is_reported(pactl, monkeypatch, script):
+    if script:
+        pactl.script.write_text(script)
+    else:
+        monkeypatch.setenv("PATH", "")
+    with pytest.raises(RuntimeError):
+        EchoCanceller(None, None)
+
+
+def test_an_unknown_device_is_refused(pactl):
+    # the echo canceller would quietly use the default microphone instead
+    pactl.script.write_text("#!/bin/sh\nprintf '7\\tdesk_mic\\tPipeWire\\n'\n")
+    assert find("sources", "desk_mic") == find("sources", "7") == "desk_mic"
+    assert find("sources", None) is None
+    with pytest.raises(RuntimeError, match="desk_mik"):
+        find("sources", "desk_mik")
+
+
 # Codex
 
 
@@ -222,6 +279,11 @@ def test_failed_start_leaves_no_process(tmp_path, monkeypatch, problem):
     with pytest.raises(CodexError):
         Codex([sys.executable, str(FAKE), str(tmp_path / "log"), problem], config={})
     assert started[0].poll() is not None
+
+
+def test_ctrl_c_in_the_terminal_does_not_reach_codex(codex):
+    # or it dies before we do, and that is announced as a failure
+    assert os.getpgid(codex._process.pid) != os.getpgid(0)
 
 
 def test_requests_for_permission_are_refused(codex):
@@ -355,3 +417,59 @@ def test_a_failed_turn_is_said_and_does_not_end_the_conversation(talk):
     talk.brain.ask = real
     hear(talk, "again")
     assert until(lambda: talk.brain.asked == ["again"])
+
+
+def test_after_closing_nothing_more_is_asked_or_said(talk):
+    heard = threading.Event()
+    talk._transcribe = lambda audio: heard.wait(2) and audio
+    hear(talk, "hello")
+    talk.close()
+    heard.set()
+    time.sleep(0.1)
+    assert talk.brain.asked == [] and talk.player.played == []
+
+
+def test_codex_ending_as_we_close_is_not_a_failure(talk):
+    asked = threading.Event()
+
+    def ends(text, on_text, cancel):
+        asked.set()
+        cancel.wait(2)
+        raise CodexError("Codex has stopped.")
+
+    talk.brain.ask = ends
+    hear(talk, "hello")
+    assert asked.wait(2)
+    talk.close()
+    time.sleep(0.1)
+    assert talk.player.played == []
+
+
+# Quitting
+
+
+@pytest.mark.parametrize(
+    "ending, code, error",
+    [
+        ("raise KeyboardInterrupt", 0, ""),
+        ("raise RuntimeError('The microphone stopped.')", 1, "The microphone stopped.\n"),
+        ("os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)", 0, ""),
+        ("os.kill(os.getpid(), signal.SIGHUP); time.sleep(5)", 0, ""),  # the terminal was closed
+    ],
+)
+def test_quitting_cleans_up_and_does_not_wait_for_speech_models(ending, code, error):
+    program = f"""
+import atexit, os, signal, sys, time
+from live_screen.voice import talk
+atexit.register(print, "Python shut down under a running model")  # which makes it abort
+def converse(args):
+    try:
+        {ending}
+    finally:
+        print("cleaned up")
+talk.converse = converse
+sys.argv = ["live-screen-talk"]
+talk.main()
+"""
+    done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=20)
+    assert (done.returncode, done.stdout.strip(), done.stderr) == (code, "cleaned up", error)

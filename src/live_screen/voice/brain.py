@@ -43,6 +43,7 @@ class Codex:
         self._process = subprocess.Popen(
             command, cwd=cwd, text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True,  # Ctrl+C is for us; we close it when we are ready
         )  # fmt: skip
         threading.Thread(target=self._read, daemon=True).start()
         try:

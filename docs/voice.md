@@ -13,8 +13,12 @@ first start downloads about 500 MB of speech models. Just speak; press Ctrl+C to
 - **Stop it** with "stop", "cancel", "never mind" or "enough". That also halts an action
   part-way through, within a second or two: the words have to be recognised first. For
   an instant stop, move the mouse ([stopping the agent](guide.md#stopping-the-agent)).
-- **Without headphones** add `--no-interrupt`, or it will hear and answer itself. You
-  then can't talk over it.
+- **On speakers** it takes its own voice out of what the microphone hears, so it doesn't
+  answer itself and you can still talk over it. If the speakers are loud, it may miss
+  your first word: turn them down a little, or say it again. Sound from other programs
+  is not removed. While it runs, sound settings show an extra microphone and speaker.
+- **With headphones** you can add `--headphones` to skip that.
+- **If it still answers itself**, add `--no-interrupt`. You then can't talk over it.
 - **If it mishears you**, try `--whisper small.en`: about 2 s slower. For other languages
   `--whisper small` may work, but it still speaks with an English voice.
 
@@ -97,6 +101,17 @@ This includes the 0.6 s of silence it waits for before deciding you have finishe
 
 It slows down when the computer is busy, because speech is handled on the processor: a
 third run beside another project's tests had a median of 9.5 s.
+
+## On speakers
+
+Measured 2026-12-26 in a simulated room (virtual speaker, 5 ms delay, reverb, virtual
+microphone) with synthetic voices. **Not yet measured on real speakers.**
+
+| | without echo cancelling | with it (WebRTC, through PipeWire) |
+| --- | --- | --- |
+| Its own speech, picked up as yours | every word | none |
+| You talk over it, speakers at normal volume | mixed with its own words | noticed 8 of 8 times, in 0.33 to 0.62 s |
+| You talk over it, its voice as loud as yours | mixed with its own words | noticed 7 of 8 times, first word sometimes lost |
 
 ## The estimate before it was built
 
