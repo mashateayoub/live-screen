@@ -172,8 +172,25 @@ def test_held_mouth_waits():
     mouth.say("later")
     time.sleep(0.1)
     assert player.played == []
+    assert not mouth.speaking  # or you would not be heard while you are talking
     mouth.release()
     assert until(lambda: player.played == ["later"])
+
+
+def test_one_failure_to_play_does_not_end_all_speech():
+    player = Player()
+    start = player.start
+
+    def fails(clip):
+        player.start = start
+        raise OSError("out of memory")
+
+    player.start = fails
+    mouth = Mouth(lambda text: text, player)
+    mouth.say("one")
+    mouth.say("two")
+    assert until(lambda: player.played == ["two"])
+    assert until(lambda: not mouth.speaking)
 
 
 def test_a_pause_in_the_middle_of_a_sentence_picks_up_where_it_was():
@@ -185,7 +202,7 @@ def test_a_pause_in_the_middle_of_a_sentence_picks_up_where_it_was():
     mouth.hold()
     assert player.stopped.is_set()
     time.sleep(0.05)
-    assert mouth.speaking and player.played == ["one"]
+    assert player.played == ["one"]
     mouth.release()
     assert until(lambda: player.played == ["one", "one (rest)"])
     player.stopped.set()  # it finished
@@ -331,6 +348,8 @@ def test_chosen_devices_are_used_even_if_they_are_not_the_default(audio):
         "laptop:monitor_FL us:input_FL",
         "laptop:monitor_FR us:input_FL",
         "tv:monitor_FL us:input_FR",
+        "laptop:monitor_FL us:input_FR",  # where other programs play
+        "laptop:monitor_FR us:input_FR",
     ]
 
 
@@ -342,6 +361,30 @@ def test_a_failed_link_is_not_ignored(audio, tmp_path):
     (tmp_path / "pw-link").write_text(script + "echo 'failed to link ports: Not allowed' >&2; exit 1")
     with pytest.raises(RuntimeError, match="Not allowed"):
         Room(None, None)
+
+
+def test_a_missing_microphone_does_not_stop_it_following_the_speakers(audio):
+    room = Room(None, None)
+    try:
+        audio.links()
+        audio.ports = ["tv:monitor_FL"]
+        audio.default = {"source": "desk", "sink": "tv"}
+        audio.write()
+        with pytest.raises(RuntimeError, match="desk"):
+            room.connect()
+        assert "tv:monitor_FL us:input_FR" in audio.links()
+    finally:
+        room.close()
+
+
+def test_a_recorder_that_does_not_react_cannot_block_quitting(audio, tmp_path):
+    """pw-record can't when nobody reads what it writes any more."""
+    (tmp_path / "pw-record").write_text("#!/bin/sh\ntrap '' TERM\nexec sleep 5\n")
+    room = Room(None, None)
+    time.sleep(0.2)
+    began = time.monotonic()
+    room.close()
+    assert time.monotonic() - began < 1
 
 
 def test_without_a_microphone_or_pipewire_it_says_so(audio, monkeypatch):
@@ -380,6 +423,7 @@ SPOKEN = ["If you upload the video or point me to a local copy, I can play it."]
         ("Where is your local?", ["Where is your local copy of “Per La Vita” saved?"]),
         ("keep looking for.", ["Did you want me to keep looking for a local copy of “Per La Vita”?"]),
         ("yes", ["Should I send it? Say yes to go ahead."]),
+        ("if you upload a video or point me", SPOKEN),
     ],
 )
 def test_its_own_words_are_recognised(heard, spoken):
@@ -396,6 +440,8 @@ def test_its_own_words_are_recognised(heard, spoken):
         ("No", ["Should I send it, yes or no?"]),  # never lose a refusal
         ("Stop.", ["Move the mouse to stop."]),
         ("Don't send it", ["I don't send it until you agree."]),
+        ("Play the first video.", ["Do you want me to play the third video?"]),
+        ("You can't play it here.", ["You can play it here."]),
     ],
 )
 def test_the_users_words_are_not_taken_for_its_own(heard, spoken):
@@ -433,6 +479,28 @@ def test_question_is_sent_with_the_screen(codex):
     images = [i["url"] for i in start["params"]["input"] if i["type"] == "image"]
     assert texts == ["What is this?", "Screen version 1"]
     assert images == ["data:image/jpeg;base64,QUJD"]
+
+
+def test_it_is_told_whether_it_can_click(codex, tmp_path):
+    def told(client):
+        [start] = [m for m in client.log() if m["method"] == "thread/start"]
+        return start["params"]["developerInstructions"]
+
+    assert "press play" not in told(codex) and "--control" in told(codex)
+    log = tmp_path / "log2"
+    other = Codex([sys.executable, str(FAKE), str(log)], config={}, control=True)
+    other.log = lambda: [json.loads(line) for line in log.read_text().splitlines()]
+    try:
+        assert "press play" in told(other) and "--control" not in told(other)
+    finally:
+        other.close()
+
+
+def test_a_question_cancelled_before_it_was_sent_is_reported(codex):
+    cancel = threading.Event()
+    cancel.set()
+    assert codex.ask("What is this?", print, cancel) == "unsent"
+    assert not [m for m in codex.log() if m["method"] == "turn/start"]
 
 
 def test_only_live_screen_is_reachable(tmp_path, monkeypatch):
@@ -532,9 +600,10 @@ class Brain:
 
 @pytest.fixture
 def talk():
-    player, brain = Player(), Brain()
+    player, brain, shown = Player(), Brain(), []
     mouth = Mouth(lambda text: text, player)
-    conversation = Conversation(lambda audio, hint: audio, brain, mouth, show=lambda *a: None)
+    conversation = Conversation(lambda audio, hint: audio, brain, mouth, show=lambda *a: shown.append(a))
+    conversation.shown = shown
     conversation.player, conversation.brain = player, brain
     yield conversation
     brain.finish.set()
@@ -618,6 +687,42 @@ def test_its_own_voice_neither_cancels_nor_asks(talk):
     assert talk.brain.asked == ["please wait."] and talk.brain.interrupts == 0
 
 
+def test_a_prompt_answer_is_not_taken_for_its_own_voice(talk):
+    talk.brain.ask = lambda text, on_text, cancel: talk.brain.asked.append(text) or on_text(
+        "Do you want the first one or the second one? "
+    )
+    hear(talk, "hello.")
+    assert until(lambda: talk.player.played and not talk._mouth.speaking)
+    time.sleep(1)
+    hear(talk, "The second one.")
+    assert until(lambda: talk.brain.asked == ["hello.", "The second one."])
+
+
+def test_with_headphones_nothing_is_taken_for_its_own_voice(talk):
+    talk._echo = False
+    talk.player.block = True
+    hear(talk, "hello.")
+    assert until(lambda: talk.player.played == ["Looking now."])
+    hear(talk, "Looking now.")
+    assert until(lambda: talk.brain.asked == ["hello.", "Looking now."])
+
+
+def test_what_codex_did_not_get_yet_is_sent_with_what_follows(talk):
+    real, begun = talk.brain.ask, threading.Event()
+
+    def slow_to_look(text, on_text, cancel):
+        begun.set()
+        cancel.wait(2)
+        return "unsent"
+
+    talk.brain.ask = slow_to_look
+    hear(talk, "Open the settings.")
+    assert begun.wait(2)
+    talk.brain.ask = real
+    hear(talk, "And make the text bigger.")
+    assert until(lambda: talk.brain.asked == ["Open the settings. And make the text bigger."])
+
+
 def test_a_sentence_cut_in_two_is_asked_as_one(talk):
     hear(talk, "Go to Spotify and")
     talk.on(Started())
@@ -691,6 +796,7 @@ def test_codex_ending_as_we_close_is_not_a_failure(talk):
     talk.close()
     time.sleep(0.1)
     assert talk.player.played == []
+    assert not [text for _, text in talk.shown if "went wrong" in text]
 
 
 # Quitting

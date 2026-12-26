@@ -43,7 +43,7 @@ def unfinished(text: str) -> bool:
     return text.endswith(("...", "…")) or not text.endswith((".", "!", "?"))
 
 
-ECHO = 2  # seconds after a sentence in which it may still be heard
+ECHO = 0.7  # seconds after a sentence in which we may still hear it. You answer about then
 MOMENT = 0.7  # seconds to go on after an unfinished sentence
 
 
@@ -56,11 +56,13 @@ class Conversation:
         brain,
         mouth: Mouth,
         show: Callable[[str, str], None],
+        echo: bool = True,
     ):
         self._transcribe = transcribe
         self._brain = brain
         self._mouth = mouth
         self._show = show
+        self._echo = echo  # could the microphone pick up what we say?
         self._heard: queue.Queue = queue.Queue()
         self._cond = threading.Condition()
         self._waiting = 0  # utterances begun but not dealt with yet
@@ -105,7 +107,7 @@ class Conversation:
         if self._closed or not re.search(r"\w", text):
             return  # a noise: carry on with whatever was happening
         stop = means_stop(text)
-        if not stop and is_echo(text, speech):
+        if not stop and self._echo and is_echo(text, speech):
             self._show("status", f"  (its own voice: {text})")
             return
         self._show("you", text)
@@ -150,7 +152,9 @@ class Conversation:
                 self._mouth.say(part)
 
         try:
-            self._brain.ask(text, lambda more: say(sentences.add(more)), cancel)
+            end = self._brain.ask(text, lambda more: say(sentences.add(more)), cancel)
+            if end == "unsent":  # you went on: ask it together with that
+                self._unsent.insert(0, text)
             if not cancel.is_set():
                 say(sentences.flush())
         except CodexError as error:
@@ -165,7 +169,8 @@ def codex_config(control: bool) -> dict:
         others = tomllib.loads((home / "config.toml").read_text()).get("mcp_servers", {})
     except (OSError, tomllib.TOMLDecodeError):
         others = {}
-    keep = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS")
+    keep = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS",
+            "XDG_CURRENT_DESKTOP")  # fmt: skip
     env = {k: v for k, v in os.environ.items() if v and (k in keep or k.startswith("LIVE_SCREEN_"))}
     env["LIVE_SCREEN_CONTROL"] = "1" if control else "0"
     return {
@@ -214,17 +219,18 @@ def converse(args: argparse.Namespace) -> None:
             # An empty folder, so no project's own Codex settings add tools back.
             folder = CACHE / "empty"
             folder.mkdir(parents=True, exist_ok=True)
-            codex = Codex(COMMAND, codex_config(control), args.model, cwd=str(folder))
-            conversation = Conversation(transcribe, codex, mouth, show)
+            codex = Codex(COMMAND, codex_config(control), args.model, cwd=str(folder), control=control)
+            conversation = Conversation(transcribe, codex, mouth, show, not args.headphones)
             print("What you say is turned into text here, then sent to Codex with your screen.")
             print("It can use your mouse and keyboard." if control else "It can only look.")
-            if not deaf and not args.headphones:
+            if not args.headphones:
                 try:  # last, because it records from now on
                     room = Room(source, speaker)
                 except RuntimeError as error:  # answering itself would be worse
                     deaf = True
                     print(f"Can't tell what the speakers play ({error}).")
-                    print("It won't listen while it speaks. With headphones, use --headphones.")
+                    print("It won't listen while it speaks, and takes a video or music for you.")
+                    print("With headphones, use --headphones.")
         print("Listening. Press Ctrl+C to quit.")
         for chunk in remove_echo(room) if room else microphone(source):
             if deaf and mouth and mouth.speaking:
@@ -239,10 +245,10 @@ def converse(args: argparse.Namespace) -> None:
             signal.signal(number, signal.SIG_IGN)
         if conversation:
             conversation.close()
-        if codex:
-            codex.close()
         if room:
             room.close()
+        if codex:
+            codex.close()
 
 
 def main() -> None:

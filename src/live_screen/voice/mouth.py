@@ -79,8 +79,9 @@ class Mouth:
 
     @property
     def speaking(self) -> bool:
+        """Is something playing, or about to? Not while held."""
         with self._cond:
-            return self._pending > 0
+            return self._pending > 0 and not self._held
 
     def say(self, text: str) -> None:
         with self._cond:
@@ -144,8 +145,15 @@ class Mouth:
                 generation = self._generation
                 self._playing, clip = self._clips.popleft()
                 self._said.append([self._playing, None])
-                self._player.start(clip)  # under the lock, so stop() sees it
-            self._player.wait()
+                try:
+                    self._player.start(clip)  # under the lock, so stop() sees it
+                    problem = None
+                except Exception as error:  # such as no memory: try again with the next
+                    problem = error
+            if problem:
+                print(f"Could not play {self._playing!r}: {problem}")
+            else:
+                self._player.wait()
             with self._cond:
                 self._playing = ""
                 self._said[-1][1] = time.monotonic()

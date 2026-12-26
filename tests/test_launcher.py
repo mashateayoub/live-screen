@@ -2,6 +2,7 @@ import pytest
 
 from live_screen import launcher
 from live_screen.control import Control
+from live_screen.privacy import Privacy
 
 
 def allow():
@@ -133,3 +134,43 @@ def test_an_app_that_was_removed_but_left_its_entry_is_skipped(tmp_path, monkeyp
     assert [a.name for a in launcher.installed()] == ["Files"]
     with pytest.raises(ValueError, match="There is: Files."):
         launcher.find(launcher.installed(), "file manager")
+
+
+def test_an_app_can_start_from_its_own_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "none"))
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "start.sh").write_text("#!/bin/sh\n")
+    (game / "start.sh").chmod(0o755)
+    entry(tmp_path / "applications", "game.desktop", f"Name=Game\nPath={game}\nExec=./start.sh\n")
+    assert [a.name for a in launcher.installed()] == ["Game"]
+
+
+def test_apps_for_another_desktop_are_skipped(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "none"))
+    folder = tmp_path / "applications"
+    entry(folder, "update.desktop", "Name=Updates\nNotShowIn=KDE;\nExec=pwd\n")
+    entry(folder, "update-kde.desktop", "Name=Updates\nOnlyShowIn=KDE;\nExec=pwd\n")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "ubuntu:XFCE")
+    assert [a.id for a in launcher.installed()] == ["update"]
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    assert [a.id for a in launcher.installed()] == ["update-kde"]
+    monkeypatch.delenv("XDG_CURRENT_DESKTOP")  # unknown: show both, and how to choose
+    with pytest.raises(ValueError, match=r"Updates \(update\), Updates \(update-kde\)"):
+        launcher.find(launcher.installed(), "updates")
+    with pytest.raises(ValueError, match=r"There is: Updates \(update\), Updates \(update-kde\)"):
+        launcher.find(launcher.installed(), "chrome")
+    assert launcher.find(launcher.installed(), "update-kde").id == "update-kde"
+
+
+def test_apps_are_not_listed_when_some_are_private(x11, apps):
+    """The words may match a window's title only, so we can't tell which app to leave out."""
+    control = Control((0, 0, 1280, 800), privacy=Privacy(["mots de passe"]))
+    try:
+        with pytest.raises(ValueError) as error:
+            control.open_app("nothing like it", allow, wait=0.1)
+    finally:
+        control.close()
+    assert "No installed app" in str(error.value) and "Brave" not in str(error.value)

@@ -8,8 +8,9 @@ Talk with Codex about what is on your screen. In the project folder:
 
 You need Codex signed in, and `parec` and `pacat` (package `pulseaudio-utils`). To
 talk over it on speakers you also need PipeWire's `pw-record` and `pw-link` (package
-`pipewire-bin`); without them it doesn't listen while it speaks. The first start downloads
-about 500 MB of speech models. Just speak; press Ctrl+C to quit.
+`pipewire-bin`); without them it doesn't listen while it speaks, and takes what a video
+says for your words. The first start downloads about 500 MB of speech models. Just speak;
+press Ctrl+C to quit.
 
 - **Interrupt it** by talking. It goes quiet at once, and answers what you say next.
   A cough or a slammed door only pauses it.
@@ -17,11 +18,12 @@ about 500 MB of speech models. Just speak; press Ctrl+C to quit.
   part-way through, within a second or two: the words have to be recognised first. For
   an instant stop, move the mouse ([stopping the agent](guide.md#stopping-the-agent)).
 - **On speakers** it takes out of what the microphone hears everything your computer
-  plays: its own voice, but also a video or music. So it doesn't answer those, and you
-  can still talk over them. If they reach the microphone as loud as you do, it misses
-  much of what you say: turn them down or pause them.
-- **`(its own voice: ...)`** means it heard a bit of itself and ignored it.
-- **With headphones** you can add `--headphones` to skip that.
+  plays through its default speakers: its own voice, but also a video or music. So it
+  doesn't answer those, and you can still talk over them. If they reach the microphone as
+  loud as you do, it misses much of what you say: turn them down or pause them.
+- **`(its own voice: ...)`** means it heard a bit of itself and ignored it. If that was
+  you, say it again.
+- **With headphones** you can add `--headphones` to skip both.
 - **If it still answers itself**, add `--no-interrupt`. You then can't talk over it.
 - **If it mishears you**, try `--whisper small.en`: about 2 s slower. For other languages
   `--whisper small` may work, but it still speaks with an English voice.

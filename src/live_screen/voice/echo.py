@@ -31,6 +31,7 @@ class Room:
     def __init__(self, microphone: str | None, speaker: str | None):
         self._wanted = {"FL": microphone, "FR": speaker}
         self._ports: dict[str, list[str]] = {"FL": [], "FR": []}
+        self._channels = {"FL": 1, "FR": 1}
         self._name = f"live-screen-{os.getpid()}"
         self._closed = threading.Event()
         command = [
@@ -58,41 +59,63 @@ class Room:
     def connect(self) -> None:
         """Link the devices, or the ones that are the default by now."""
         available = _run("pw-link", "-o").splitlines()
-        for side, default in (("FL", "get-default-source"), ("FR", "get-default-sink")):
-            device = self._wanted[side] or _run("pactl", default)
+        problem = None
+        for side in self._wanted:
+            try:
+                self._connect(side, available)
+            except RuntimeError as error:  # the other one can still be followed
+                problem = problem or error
+        if problem:
+            raise problem
+
+    def _connect(self, side: str, available: list[str]) -> None:
+        default = _run("pactl", "get-default-source" if side == "FL" else "get-default-sink")
+        devices = [self._wanted[side] or default]
+        if side == "FR" and default not in devices:
+            devices.append(default)  # where other programs play
+        ports, channels = [], 1
+        for device in devices:
             kind = "monitor" if side == "FR" or device.endswith(".monitor") else "capture"
             start = f"{device.removesuffix('.monitor')}:{kind}_"
-            ports = [port for port in available if port.startswith(start)]
-            if not ports:
+            found = [port for port in available if port.startswith(start)]
+            if not found:
                 raise RuntimeError(f"cannot record {device}")
-            for port in self._ports[side]:
-                if port not in ports:
-                    with contextlib.suppress(RuntimeError):  # unplugged
-                        _run("pw-link", "-d", port, f"{self._name}:input_{side}")
-            for port in ports:  # again each time, in case it was unplugged for a while
-                try:
-                    _run("pw-link", port, f"{self._name}:input_{side}")
-                except RuntimeError as error:
-                    if "File exists" not in str(error):  # linked already
-                        raise
-            self._ports[side] = ports
+            ports += found
+            # Linked ports are added up; a stereo device has two.
+            channels = max(channels, len(found))
+        for port in self._ports[side]:
+            if port not in ports:
+                with contextlib.suppress(RuntimeError):  # unplugged
+                    _run("pw-link", "-d", port, f"{self._name}:input_{side}")
+        for port in ports:  # again each time, in case it was unplugged for a while
+            try:
+                _run("pw-link", port, f"{self._name}:input_{side}")
+            except RuntimeError as error:
+                if "File exists" not in str(error):  # linked already
+                    raise
+        self._ports[side], self._channels[side] = ports, channels
 
     def _follow(self) -> None:
+        problem = ""
         while not self._closed.wait(2):
-            with contextlib.suppress(RuntimeError):
+            before, problem = problem, ""
+            try:
                 self.connect()
+            except RuntimeError as error:
+                problem = str(error)
+            if problem != before and not self._closed.is_set():
+                print(f"Sound: {problem or 'working again'}.", flush=True)
 
     def __iter__(self) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         size = CHUNK * 2 * 4
         while len(data := self._recorder.stdout.read(size)) == size:
             both = np.frombuffer(data, dtype=np.float32).reshape(-1, 2)
-            # Linked ports are added up; a stereo device has two.
-            yield both[:, 0] / len(self._ports["FL"]), both[:, 1] / len(self._ports["FR"])
+            yield both[:, 0] / self._channels["FL"], both[:, 1] / self._channels["FR"]
         raise RuntimeError("The microphone stopped.")
 
     def close(self) -> None:
         self._closed.set()
-        self._recorder.terminate()
+        self._recorder.kill()  # with nobody reading, it may be stuck and deaf to more
         self._recorder.wait()
 
 
@@ -121,21 +144,32 @@ def _frame(samples: np.ndarray) -> rtc.AudioFrame:
     return rtc.AudioFrame(bytearray(data.tobytes()), RATE, 1, FRAME)
 
 
-REFUSALS = {"no", "not", "don't", "dont", "stop", "cancel", "wait"}
+REFUSALS = {"no", "not", "dont", "stop", "cancel", "wait"}
 
 
 def is_echo(heard: str, spoken: list[str]) -> bool:
     """Is this a piece of what we were just saying? For the little that still gets through."""
     words, said = _words(heard), _words(" ".join(spoken))
-    if not words or len(words) <= 3 and REFUSALS & set(words):  # never lose one of those
+    if not words or len(words) <= 3 and any(map(_refuses, words)):  # never lose one of those
         return False
     if len(words) == 1:
         return words[0] in said
-    text = " ".join(words)
-    return any(
-        SequenceMatcher(None, text, " ".join(said[i : i + len(words)])).ratio() >= 0.85
-        for i in range(max(1, len(said) - len(words) + 1))
-    )
+    return any(_same(words, said[i : i + len(words)]) for i in range(len(said) - len(words) + 1))
+
+
+def _same(heard: list[str], said: list[str]) -> bool:
+    """Give or take one word in five, and small spelling differences. But never a "not"."""
+    if [_refuses(word) for word in heard] != [_refuses(word) for word in said]:
+        return False
+    alike = [
+        a == b or SequenceMatcher(None, a, b).ratio() >= 0.8
+        for a, b in zip(heard, said, strict=True)
+    ]
+    return alike.count(False) <= len(heard) // 5
+
+
+def _refuses(word: str) -> bool:
+    return word in REFUSALS or word.endswith("n't")
 
 
 def _words(text: str) -> list[str]:
