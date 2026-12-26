@@ -101,10 +101,28 @@ and the reply is timed when it is heard. Two runs, `gpt-6.2-sol`, nearly empty s
 | "Click the field, type hello, click send" | done, after it asked and was told yes |
 
 This includes the 0.6 s of silence it waits for before deciding you have finished.
-**Not yet tested with a real person or microphone.**
 
-It slows down when the computer is busy, because speech is handled on the processor: a
-third run beside another project's tests had a median of 9.5 s.
+### On a busy computer
+
+Speech is handled on the processor, so other heavy work slows it down. In the first long
+session it fell far behind. Two causes, both fixed 2026-12-26:
+
+- Kokoro used every core and kept them busy while waiting. On a busy computer it took
+  1.4 s to make 1 s of speech, and recognising a sentence meanwhile took 7.3 s instead of
+  1.0. It now uses 4 threads that don't: about 0.6 s, and 1.2 s to recognise a sentence.
+- Whisper tried unclear words up to six times. "No, no, no, no" took 66 s, and whatever
+  was said next waited. The retries never changed the text in 35 test clips, so they are off.
+
+The whole program beside another project's tests, with a stand-in for Codex that answers
+at once: 8 sentences, one every 14 s or so, one of them "no, no, no...". One run each.
+
+| | before | after |
+| --- | --- | --- |
+| You stop talking, then your words are shown | 1.2 to 4.3 s, "no, no, no" 19.8 s | 1.2 to 1.3 s, "no, no, no" 2.4 s |
+| You stop talking, then hear a reply | 3.4 to 8.3 s, "no, no, no" 25 s | 3.0 to 4.9 s |
+
+With a new sentence every 5 s on an even busier computer, words were up to 32 s late
+before, and up to 11 s after.
 
 ## On speakers
 
@@ -114,7 +132,8 @@ canceller was tried first. It removed only 2 to 5 dB once sound took 60 ms or mo
 reach the microphone, as with a monitor's speakers, and it didn't know about other programs.
 
 Measured 2026-12-26 on made-up recordings: a simulated room with reverb and synthetic
-voices. **Not yet measured on real speakers.**
+voices. On real speakers it has only been tried, not measured: 20 minutes with videos
+playing, and it didn't answer itself.
 
 A video plays and nobody speaks, in 12 cases: delays of 5, 60, 150 and 300 ms, each at
 normal volume, loud and distorted, and in a noisy room. It was reduced by 21 to 49 dB,

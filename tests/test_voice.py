@@ -14,9 +14,9 @@ np = pytest.importorskip("numpy", reason="needs the voice extra")
 
 from live_screen.voice import brain  # noqa: E402
 from live_screen.voice.brain import Codex, CodexError  # noqa: E402
-from live_screen.voice.ears import CHUNK, RATE, Ended, Endpointer, Started  # noqa: E402
+from live_screen.voice.ears import CHUNK, RATE, Ended, Endpointer, Started, Transcriber  # noqa: E402
 from live_screen.voice.echo import Room, find, is_echo, remove_echo  # noqa: E402
-from live_screen.voice.mouth import Mouth, Sentences, Speaker  # noqa: E402
+from live_screen.voice.mouth import Mouth, Sentences, Speaker, Voice  # noqa: E402
 from live_screen.voice.talk import COMMAND, Conversation, codex_config, unfinished  # noqa: E402
 
 FAKE = Path(__file__).with_name("fake_codex.py")
@@ -223,6 +223,48 @@ def test_speaker_gives_back_what_was_not_played(monkeypatch):
 class subprocess_stub:
     def kill(self):
         pass
+
+
+# Keeping up on a busy computer
+
+
+def test_unclear_words_are_not_tried_again(monkeypatch):
+    """Six tries at "no, no, no, no" took a minute, and all you said next had to wait."""
+    asked = []
+
+    class Model:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, audio, **options):
+            asked.append(options)
+            return [], None
+
+    monkeypatch.setattr("faster_whisper.WhisperModel", Model)
+    Transcriber()(np.zeros(RATE, dtype=np.float32), "a hint")
+    assert asked[-1]["temperature"] == 0 and asked[-1]["hotwords"] == "a hint"
+
+
+def test_preparing_speech_leaves_room_for_hearing(monkeypatch):
+    """By default it keeps every core busy, even just waiting: hearing took 7 s, not 1."""
+    made = []
+
+    class Kokoro:
+        @classmethod
+        def from_session(cls, session, voices):
+            return cls()
+
+        def create(self, text, voice):
+            return np.zeros(1), 24000
+
+    monkeypatch.setattr("kokoro_onnx.Kokoro", Kokoro)
+    monkeypatch.setattr(
+        "onnxruntime.InferenceSession", lambda model, options, **_: made.append(options)
+    )
+    Voice("model", "voices")
+    [options] = made
+    assert options.intra_op_num_threads == 4
+    assert options.get_session_config_entry("session.intra_op.allow_spinning") == "0"
 
 
 # Not hearing itself

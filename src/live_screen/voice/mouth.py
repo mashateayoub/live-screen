@@ -193,9 +193,18 @@ class Voice:
     """Kokoro, on the CPU."""
 
     def __init__(self, model: str, voices: str, name: str = "af_heart"):
+        import onnxruntime
         from kokoro_onnx import Kokoro
 
-        self._kokoro = Kokoro(model, voices)
+        # By default it takes every core and keeps them busy even while waiting. On a busy
+        # computer it then speaks slower than real time, and you are not heard meanwhile.
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = 4
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        session = onnxruntime.InferenceSession(
+            model, options, providers=["CPUExecutionProvider"]
+        )
+        self._kokoro = Kokoro.from_session(session, voices)
         self._name = name
         self("Ready.")  # the first run is slow; get it over with
 

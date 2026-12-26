@@ -90,6 +90,7 @@ class Transcriber:
         segments, _ = self._model.transcribe(
             audio, language=self._language, beam_size=1, condition_on_previous_text=False,
             hotwords=hint or None,
+            temperature=0,  # no retries: they take up to a minute, and rarely help
         )  # fmt: skip
         # Whisper invents words for noise, but says so.
         return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
