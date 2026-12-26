@@ -1,49 +1,165 @@
-"""Take our own voice out of what the microphone hears."""
+"""Take what the speakers play out of what the microphone hears.
 
+WebRTC's echo canceller is given both, and leaves the person in the room. PipeWire has
+one too, but the version it is built with here fails once sound takes 60 ms or more to
+reach the microphone, as with a monitor's speakers, and it only knows our own voice.
+"""
+
+import contextlib
 import os
+import re
 import subprocess
+import threading
+import time
+from collections.abc import Iterable, Iterator
+from difflib import SequenceMatcher
+
+import numpy as np
+from livekit import rtc
+
+from .ears import CHUNK, RATE
+
+FRAME = RATE // 100  # 10 ms, the only size the echo canceller takes
 
 
-class EchoCanceller:
-    """A temporary microphone and speaker with WebRTC's echo canceller between them.
+class Room:
+    """The microphone and what the speakers play, as two channels of one recording.
 
-    It knows what is played on its speaker, so its microphone gives only the rest: the
-    person in the room, even while we are talking. None means the default device.
+    Two recordings drift apart: a busy computer drops bits of one and not of the other.
     """
 
     def __init__(self, microphone: str | None, speaker: str | None):
-        name = f"live_screen_{os.getpid()}"
-        self.microphone, self.speaker = f"{name}_microphone", f"{name}_speaker"
-        options = [f"source_name={self.microphone}", f"sink_name={self.speaker}"]
-        if microphone:
-            options.append(f"source_master={microphone}")
-        if speaker:
-            options.append(f"sink_master={speaker}")
-        self._module = _pactl("load-module", "module-echo-cancel", "aec_method=webrtc", *options)
+        self._wanted = {"FL": microphone, "FR": speaker}
+        self._ports: dict[str, list[str]] = {"FL": [], "FR": []}
+        self._name = f"live-screen-{os.getpid()}"
+        self._closed = threading.Event()
+        command = [
+            "pw-record", "--target=0", f"--rate={RATE}", "--channels=2", "--format=f32",
+            "--latency=32ms", "-P", f"{{ node.name={self._name} node.autoconnect=false }}", "-",
+        ]  # fmt: skip
+        try:
+            self._recorder = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            )
+        except OSError as error:
+            raise RuntimeError(str(error)) from None
+        try:
+            end = time.monotonic() + 5
+            while f"{self._name}:input_FR" not in _run("pw-link", "-i"):
+                if time.monotonic() > end:
+                    raise RuntimeError("pw-record did not start")
+                time.sleep(0.05)
+            self.connect()
+        except BaseException:
+            self.close()
+            raise
+        threading.Thread(target=self._follow, daemon=True).start()
+
+    def connect(self) -> None:
+        """Link the devices, or the ones that are the default by now."""
+        available = _run("pw-link", "-o").splitlines()
+        for side, default in (("FL", "get-default-source"), ("FR", "get-default-sink")):
+            device = self._wanted[side] or _run("pactl", default)
+            kind = "monitor" if side == "FR" or device.endswith(".monitor") else "capture"
+            start = f"{device.removesuffix('.monitor')}:{kind}_"
+            ports = [port for port in available if port.startswith(start)]
+            if not ports:
+                raise RuntimeError(f"cannot record {device}")
+            for port in self._ports[side]:
+                if port not in ports:
+                    with contextlib.suppress(RuntimeError):  # unplugged
+                        _run("pw-link", "-d", port, f"{self._name}:input_{side}")
+            for port in ports:  # again each time, in case it was unplugged for a while
+                try:
+                    _run("pw-link", port, f"{self._name}:input_{side}")
+                except RuntimeError as error:
+                    if "File exists" not in str(error):  # linked already
+                        raise
+            self._ports[side] = ports
+
+    def _follow(self) -> None:
+        while not self._closed.wait(2):
+            with contextlib.suppress(RuntimeError):
+                self.connect()
+
+    def __iter__(self) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        size = CHUNK * 2 * 4
+        while len(data := self._recorder.stdout.read(size)) == size:
+            both = np.frombuffer(data, dtype=np.float32).reshape(-1, 2)
+            # Linked ports are added up; a stereo device has two.
+            yield both[:, 0] / len(self._ports["FL"]), both[:, 1] / len(self._ports["FR"])
+        raise RuntimeError("The microphone stopped.")
 
     def close(self) -> None:
-        _pactl("unload-module", self._module)
+        self._closed.set()
+        self._recorder.terminate()
+        self._recorder.wait()
+
+
+def remove_echo(sound: Iterable[tuple[np.ndarray, np.ndarray]]) -> Iterator[np.ndarray]:
+    """From chunks of (microphone, speakers) to the microphone alone."""
+    # Its noise suppression would also remove some of your words when you talk over a video.
+    canceller = rtc.AudioProcessingModule(echo_cancellation=True, high_pass_filter=True)
+    heard = played = clean = np.empty(0, dtype=np.float32)
+    for microphone, speakers in sound:
+        heard, played = np.concatenate([heard, microphone]), np.concatenate([played, speakers])
+        while len(heard) >= FRAME:
+            frame, heard = _frame(heard[:FRAME]), heard[FRAME:]
+            canceller.process_reverse_stream(_frame(played[:FRAME]))
+            played = played[FRAME:]
+            canceller.set_stream_delay_ms(0)  # it works the real one out
+            canceller.process_stream(frame)  # in place
+            samples = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768
+            clean = np.concatenate([clean, samples])
+        while len(clean) >= CHUNK:
+            yield clean[:CHUNK]
+            clean = clean[CHUNK:]
+
+
+def _frame(samples: np.ndarray) -> rtc.AudioFrame:
+    data = (np.clip(samples, -1, 1) * 32767).astype(np.int16)
+    return rtc.AudioFrame(bytearray(data.tobytes()), RATE, 1, FRAME)
+
+
+REFUSALS = {"no", "not", "don't", "dont", "stop", "cancel", "wait"}
+
+
+def is_echo(heard: str, spoken: list[str]) -> bool:
+    """Is this a piece of what we were just saying? For the little that still gets through."""
+    words, said = _words(heard), _words(" ".join(spoken))
+    if not words or len(words) <= 3 and REFUSALS & set(words):  # never lose one of those
+        return False
+    if len(words) == 1:
+        return words[0] in said
+    text = " ".join(words)
+    return any(
+        SequenceMatcher(None, text, " ".join(said[i : i + len(words)])).ratio() >= 0.85
+        for i in range(max(1, len(said) - len(words) + 1))
+    )
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
 
 
 def find(kind: str, wanted: str | None) -> str | None:
-    """The name of a device given by name or number. `kind` is "sources" or "sinks".
-
-    Asked for one it doesn't know, the echo canceller would quietly use the default.
-    """
+    """The name of a device given by name or number. `kind` is "sources" or "sinks"."""
     if wanted is None:
         return None
-    for line in _pactl("list", "short", kind).splitlines():
+    for line in _run("pactl", "list", "short", kind).splitlines():
         number, name = line.split("\t")[:2]
         if wanted in (number, name):
             return name
     raise RuntimeError(f"There is no {wanted!r}. To see the names: pactl list short {kind}")
 
 
-def _pactl(*args: str) -> str:
+def _run(*command: str) -> str:
     try:
-        done = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5)
+        done = subprocess.run(
+            command, capture_output=True, text=True, timeout=5, env=os.environ | {"LC_ALL": "C"}
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise RuntimeError(f"pactl: {error}") from None
+        raise RuntimeError(str(error)) from None
     if done.returncode:
-        raise RuntimeError(done.stderr.strip() or "pactl failed")
+        raise RuntimeError(done.stderr.strip() or f"{command[0]} failed")
     return done.stdout.strip()

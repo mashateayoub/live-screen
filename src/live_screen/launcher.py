@@ -4,6 +4,7 @@ import configparser
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,6 +62,9 @@ def _read(path: Path, app_id: str, entry_path: Path | None = None) -> App | None
     command = _expand(words, entry, entry_path)
     if not command or not entry.get("Name"):
         return None
+    # Removed programs can leave their entry behind.
+    if not all(shutil.which(c) for c in (command[0], entry.get("TryExec") or command[0])):
+        return None
     folder = entry.get("Path")
     cwd = folder if folder and Path(folder).is_dir() else None
     return App(app_id, entry["Name"], entry.get("GenericName", ""), tuple(command), cwd)
@@ -100,7 +104,8 @@ def find(apps: list[App], query: str) -> App:
     ]  # fmt: skip
     matches = exact or loose
     if not matches:
-        raise ValueError(f"No installed app matches {query!r}.")
+        names = ", ".join(sorted({a.name for a in apps}))
+        raise ValueError(f"No installed app matches {query!r}. There is: {names}.")
     if len(matches) > 1:
         names = ", ".join(sorted(a.name for a in matches)[:10])
         raise ValueError(f"More than one app matches {query!r}: {names}. Use the exact name.")

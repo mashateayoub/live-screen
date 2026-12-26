@@ -6,17 +6,21 @@ Talk with Codex about what is on your screen. In the project folder:
     uv run --extra voice live-screen-talk               # it can look, but not touch
     uv run --extra voice live-screen-talk --control     # it can use the mouse and keyboard
 
-You need Codex signed in, and `parec` and `pacat` (package `pulseaudio-utils`). The
-first start downloads about 500 MB of speech models. Just speak; press Ctrl+C to quit.
+You need Codex signed in, and `parec` and `pacat` (package `pulseaudio-utils`). To
+talk over it on speakers you also need PipeWire's `pw-record` and `pw-link` (package
+`pipewire-bin`); without them it doesn't listen while it speaks. The first start downloads
+about 500 MB of speech models. Just speak; press Ctrl+C to quit.
 
 - **Interrupt it** by talking. It goes quiet at once, and answers what you say next.
+  A cough or a slammed door only pauses it.
 - **Stop it** with "stop", "cancel", "never mind" or "enough". That also halts an action
   part-way through, within a second or two: the words have to be recognised first. For
   an instant stop, move the mouse ([stopping the agent](guide.md#stopping-the-agent)).
-- **On speakers** it takes its own voice out of what the microphone hears, so it doesn't
-  answer itself and you can still talk over it. If the speakers are loud, it may miss
-  your first word: turn them down a little, or say it again. Sound from other programs
-  is not removed. While it runs, sound settings show an extra microphone and speaker.
+- **On speakers** it takes out of what the microphone hears everything your computer
+  plays: its own voice, but also a video or music. So it doesn't answer those, and you
+  can still talk over them. If they reach the microphone as loud as you do, it misses
+  much of what you say: turn them down or pause them.
+- **`(its own voice: ...)`** means it heard a bit of itself and ignored it.
 - **With headphones** you can add `--headphones` to skip that.
 - **If it still answers itself**, add `--no-interrupt`. You then can't talk over it.
 - **If it mishears you**, try `--whisper small.en`: about 2 s slower. For other languages
@@ -104,14 +108,28 @@ third run beside another project's tests had a median of 9.5 s.
 
 ## On speakers
 
-Measured 2026-12-26 in a simulated room (virtual speaker, 5 ms delay, reverb, virtual
-microphone) with synthetic voices. **Not yet measured on real speakers.**
+The microphone and what the speakers play are recorded together, and WebRTC's echo
+canceller (from the `livekit` package) takes one out of the other. PipeWire's own
+canceller was tried first. It removed only 2 to 5 dB once sound took 60 ms or more to
+reach the microphone, as with a monitor's speakers, and it didn't know about other programs.
 
-| | without echo cancelling | with it (WebRTC, through PipeWire) |
-| --- | --- | --- |
-| Its own speech, picked up as yours | every word | none |
-| You talk over it, speakers at normal volume | mixed with its own words | noticed 8 of 8 times, in 0.33 to 0.62 s |
-| You talk over it, its voice as loud as yours | mixed with its own words | noticed 7 of 8 times, first word sometimes lost |
+Measured 2026-12-26 on made-up recordings: a simulated room with reverb and synthetic
+voices. **Not yet measured on real speakers.**
+
+A video plays and nobody speaks, in 12 cases: delays of 5, 60, 150 and 300 ms, each at
+normal volume, loud and distorted, and in a noisy room. It was reduced by 21 to 49 dB,
+and never taken for you.
+
+You speak while the video plays, 8 sentences each:
+
+| at the microphone you are | delay | noticed | every word right |
+| --- | --- | --- | --- |
+| twice as strong as the video (6 dB) | 5 ms | 8 | 4 |
+| | 150 ms | 7 | 5 |
+| as loud as the video | 5 ms | 1 | 0 |
+| | 150 ms | 4 | 2 |
+
+Without removing the video, it understood none of them.
 
 ## The estimate before it was built
 

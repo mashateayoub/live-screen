@@ -3,6 +3,7 @@
 import re
 import subprocess
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from typing import Protocol
@@ -54,7 +55,8 @@ class Player(Protocol):
     def wait(self) -> None:
         """Return when the clip has finished or was stopped."""
 
-    def stop(self) -> None: ...
+    def stop(self):
+        """Fall silent. Returns the part of the clip that was not heard yet, or None."""
 
 
 class Mouth:
@@ -69,6 +71,9 @@ class Mouth:
         self._pending = 0  # sentences not yet finished
         self._generation = 0  # goes up on stop(), so work begun before it is thrown away
         self._held = False
+        self._playing = ""  # the sentence being played
+        self._paused = False  # it was cut short, and its rest is first in line
+        self._said: deque[list] = deque(maxlen=8)  # [sentence, when it ended or None]
         for work in (self._prepare, self._play):
             threading.Thread(target=work, daemon=True).start()
 
@@ -89,17 +94,29 @@ class Mouth:
             self._texts.clear()
             self._clips.clear()
             self._pending = 0
+            self._paused = False
             self._player.stop()
 
     def hold(self) -> None:
-        """Start nothing new until release()."""
+        """Fall silent, but go on from there at release()."""
         with self._cond:
             self._held = True
+            if self._playing and not self._paused:
+                rest = self._player.stop()
+                if rest is not None:
+                    self._clips.appendleft((self._playing, rest))
+                    self._paused = True
 
     def release(self) -> None:
         with self._cond:
             self._held = False
             self._cond.notify_all()
+
+    def lately(self, seconds: float) -> list[str]:
+        """The sentences that were playing at any time in the last so many seconds."""
+        since = time.monotonic() - seconds
+        with self._cond:
+            return [text for text, ended in self._said if ended is None or ended >= since]
 
     def _prepare(self) -> None:
         while True:
@@ -117,7 +134,7 @@ class Mouth:
                 if clip is None:
                     self._pending -= 1
                 else:
-                    self._clips.append(clip)
+                    self._clips.append((text, clip))
                 self._cond.notify_all()
 
     def _play(self) -> None:
@@ -125,11 +142,20 @@ class Mouth:
             with self._cond:
                 self._cond.wait_for(lambda: self._clips and not self._held)
                 generation = self._generation
-                self._player.start(self._clips.popleft())  # under the lock, so stop() sees it
+                self._playing, clip = self._clips.popleft()
+                self._said.append([self._playing, None])
+                self._player.start(clip)  # under the lock, so stop() sees it
             self._player.wait()
             with self._cond:
-                if generation == self._generation:
+                self._playing = ""
+                self._said[-1][1] = time.monotonic()
+                if self._paused:
+                    self._paused = False
+                elif generation == self._generation:
                     self._pending -= 1
+
+
+REPEAT = 0.35  # seconds: pacat's own delay, and a little said twice rather than lost
 
 
 class Speaker:
@@ -142,19 +168,25 @@ class Speaker:
         ]  # fmt: skip
         if device:
             self._command.append(f"--device={device}")
+        self._rate = rate
         self._process: subprocess.Popen | None = None
-        self._data = b""
+        self._clip = None
+        self._began = 0.0
 
     def start(self, clip) -> None:
-        self._data = clip.astype("float32").tobytes()
+        self._clip, self._began = clip, time.monotonic()
         self._process = subprocess.Popen(self._command, stdin=subprocess.PIPE)
 
     def wait(self) -> None:
-        self._process.communicate(self._data)
+        self._process.communicate(self._clip.astype("float32").tobytes())
 
-    def stop(self) -> None:
-        if self._process:
-            self._process.kill()  # drops what is still buffered too
+    def stop(self):
+        if not self._process:
+            return None
+        self._process.kill()  # drops what is still buffered too
+        played = time.monotonic() - self._began - REPEAT
+        rest = self._clip[max(0, int(played * self._rate)) :]
+        return rest if len(rest) else None
 
 
 class Voice:
