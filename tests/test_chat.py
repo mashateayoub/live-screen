@@ -167,7 +167,8 @@ def test_without_a_wait_it_only_speaks():
 def test_cancelling_silences_it_and_closes_the_microphone():
     made, mouth, room = chat([], {}, speaking=20 * SECOND)
     cancelled = threading.Event()
-    cancelled.set()
+    say = mouth.say
+    mouth.say = lambda text: (say(text), cancelled.set())
     run(made, "Hello.", cancelled=cancelled)
     assert mouth.stopped and room.closed == 1
 
@@ -199,3 +200,45 @@ def test_a_missing_microphone_is_an_error_not_silence():
     made.listen = listen
     with pytest.raises(RuntimeError, match="microphone"):
         run(made)
+
+
+def test_it_records_before_it_speaks():
+    made, mouth, room = chat([*quiet(2), *speech(1), *quiet(1)], {0.9: "Yes."})
+    order = []
+    original = room._chunks
+
+    def chunks():
+        for chunk in original():
+            order.append("heard")
+            yield chunk
+
+    room._chunks = chunks
+    say = mouth.say
+    mouth.say = lambda text: (order.append("said"), say(text))
+    run(made, "Ready?")
+    assert order[:2] == ["heard", "said"]
+
+
+def test_a_call_cancelled_before_it_began_touches_no_device():
+    made, mouth, room = chat([], {})
+    cancelled = threading.Event()
+    cancelled.set()
+    run(made, "Hello.", cancelled=cancelled)
+    assert room.opened == 0 and mouth.said == []
+
+
+def test_slow_recognition_does_not_stretch_the_call(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr("live_screen.voice.chat.time.monotonic", lambda: now[0])
+    noises = [*speech(1), *quiet(1)] * 20
+    made, _, room = chat(noises, {})
+    calls = []
+
+    def slow(audio, hint=""):
+        calls.append(1)
+        now[0] += 20
+        return ""
+
+    made._transcribe = slow
+    assert run(made) == "The user said nothing."
+    assert len(calls) == 3

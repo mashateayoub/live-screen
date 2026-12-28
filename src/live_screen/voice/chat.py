@@ -1,6 +1,7 @@
 """Say something and hear the answer: the `talk` tool, for an agent's own session."""
 
 import contextlib
+import itertools
 import os
 import threading
 import time
@@ -38,18 +39,25 @@ class Chat:
         if not self.busy.acquire(blocking=False):
             raise RuntimeError("Another talk call is already running.")
         try:
-            sentences = Sentences()
-            for part in [*sentences.add(say), *sentences.flush()]:
-                self._mouth.say(part)
-            self._mouth.release()
+            if cancelled.is_set():  # such as while the models were loading
+                return ""
             if wait <= 0:
+                self._say(say)
                 self._finish(cancelled)
                 return "Said."
             with self.listen() as chunks:
-                return self._hear(chunks, wait, say, cancelled)
+                first = next(chunks)  # recording now, so a quick answer isn't missed
+                self._say(say)
+                return self._hear(itertools.chain([first], chunks), wait, say, cancelled)
         finally:
             self._mouth.stop()
             self.busy.release()
+
+    def _say(self, text: str) -> None:
+        sentences = Sentences()
+        for part in [*sentences.add(text), *sentences.flush()]:
+            self._mouth.say(part)
+        self._mouth.release()
 
     def _finish(self, cancelled: threading.Event) -> None:
         end = time.monotonic() + LIMIT
@@ -63,12 +71,15 @@ class Chat:
         talking = over = cut = False
         length = silence = 0.0
         step = CHUNK / RATE
+        # By the clock too: recognising takes time, while the recording piles up.
+        deadline = time.monotonic() + LIMIT
         for chunk in chunks:
             if cancelled.is_set():
                 return ""
             length += step
             event = endpointer.feed(chunk, self._detect(chunk))
-            if length >= LIMIT:
+            last = length >= LIMIT or time.monotonic() >= deadline
+            if last:
                 event = endpointer.flush() or event
             if isinstance(event, Started):
                 talking = True
@@ -90,7 +101,7 @@ class Chat:
                 silence += step
                 if silence >= (MOMENT if words else wait):
                     break
-            if length >= LIMIT:
+            if last or time.monotonic() >= deadline:
                 break
         if not words:
             return "The user said nothing."

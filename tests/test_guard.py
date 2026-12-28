@@ -5,7 +5,7 @@ import pytest
 from Xlib import X
 from Xlib.ext import xtest
 
-from live_screen.guard import CONTROL, IDLE, LISTENING, PAUSED, WATCHING, Guard, Paused
+from live_screen.guard import CONTROL, IDLE, LISTENING, PAUSED, PAUSED_LISTENING, WATCHING, Guard, Paused
 from live_screen.screen import LiveScreen
 
 
@@ -191,3 +191,22 @@ def test_badge_says_when_it_is_listening(x11, make_guard):
     with guard.listening():
         assert guard.state == LISTENING
     wait_for(lambda: guard.state == IDLE)
+
+
+def test_badge_keeps_saying_it_listens_while_a_second_listener_leaves(x11, make_guard):
+    guard = make_guard()
+    with guard.listening():
+        with guard.listening():
+            pass
+        assert guard.state == LISTENING
+
+
+def test_badge_shows_listening_while_paused_and_can_still_resume(x11, make_guard):
+    guard = make_guard(simulated=physical)
+    take_over(guard, x11)
+    wait_for(lambda: guard.state == PAUSED)
+    with guard.listening():
+        assert guard.state == PAUSED_LISTENING
+        x, y = guard.badge_position
+        click(x11, x + 10, y + 10)
+        wait_for(lambda: guard.state == LISTENING)
