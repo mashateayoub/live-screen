@@ -1,48 +1,180 @@
-# live-screen
+<h1 align="center">live-screen</h1>
 
-An MCP server that lets Codex (or any MCP agent) watch your screen and, if you allow it,
-use your mouse and keyboard, with a badge that shows when it's active and a stop you
-control. Linux with X11.
+<p align="center">
+  <strong>Let your coding agent see your screen, use your mouse and keyboard, and talk with you,<br>
+  while you watch and can stop it at any moment.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue.svg">
+  <img alt="Platform: Linux X11" src="https://img.shields.io/badge/platform-Linux%20%28X11%29-lightgrey.svg">
+  <img alt="Protocol: MCP" src="https://img.shields.io/badge/protocol-MCP-6f42c1.svg">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#voice">Voice</a> ·
+  <a href="#safety-and-privacy">Safety</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+---
+
+live-screen is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for
+Linux desktops. It gives an agent such as [Codex](https://github.com/openai/codex) eyes and,
+only if you allow it, hands: it can look at what you see, operate your apps, and speak with
+you about them, all inside the session you are already working in.
+
+## Features
+
+| | What the agent can do | Tools |
+| --- | --- | --- |
+| **See** | View any monitor and zoom in on small text | `see_screen`, `zoom_screen`, `list_monitors` |
+| **Act** | Click, scroll and type with a visible, smooth pointer | `click`, `move_pointer`, `scroll`, `type_text`, `press_keys` |
+| **Navigate** | Find, restore and open applications | `list_windows`, `focus_window`, `open_app` |
+| **Target** | Press buttons by name instead of guessing coordinates | `list_controls`, `click_control` |
+| **Talk** | Speak to you and hear your answer | `talk` |
+
+Seeing is always on. Acting and navigating need `LIVE_SCREEN_CONTROL=1`; talking needs
+`LIVE_SCREEN_VOICE=1`.
+
+## Requirements
+
+- Linux with an **X11** session (tested on XFCE with two monitors). Wayland is not supported.
+- [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+- An MCP-capable agent. Codex is the tested one.
+- For voice: a microphone, speakers or headphones, and the `pulseaudio-utils` and
+  `pipewire-bin` packages.
 
 ## Quick start
 
+**1. Get the code**
+
 ```sh
-codex mcp add live-screen --env DISPLAY="$DISPLAY" -- uv run --directory ~/Projects/live-screen live-screen
+git clone https://github.com/mashateayoub/live-screen ~/Projects/live-screen
 ```
 
-Start a new Codex session and ask: "Use the live-screen tools and look at my screen."
-
-To let it click and type, and to keep private apps out of view:
+**2. Add it to Codex** (view only)
 
 ```sh
-codex mcp add live-screen --env DISPLAY="$DISPLAY" --env LIVE_SCREEN_CONTROL=1 \
-  --env LIVE_SCREEN_HIDE="1password,bank" \
+codex mcp add live-screen --env DISPLAY="$DISPLAY" \
   -- uv run --directory ~/Projects/live-screen live-screen
 ```
 
-## What it can do
+**3. Start a new session** and ask:
 
-- **See:** `see_screen`, `zoom_screen`, and `list_monitors` to switch between screens
-- **Act** (`LIVE_SCREEN_CONTROL=1`): `click`, `move_pointer`, `scroll`, `type_text`, `press_keys`
-- **Find and open apps:** `list_windows`, `focus_window`, `open_app`
-- **Named controls:** `list_controls`, `click_control` (buttons by name, not guesses)
-- **Talk** (`LIVE_SCREEN_VOICE=1`): `talk` lets the agent speak to you and hear your answer,
-  in your own session ([how](docs/guide.md#talking-with-the-agent-in-your-own-session))
-- **Stay safe:** move the mouse or press a key to stop it; click the badge to resume;
-  `LIVE_SCREEN_HIDE` paints private windows black and blocks input to them
+> Use the live-screen tools and look at my screen.
 
-**Every screenshot goes to your agent's model provider.** Control is off by default, and
-your agent's approval settings decide whether it asks before each action.
+### Allow control
 
-## Speed
+Let the agent click and type, and keep private apps out of its view:
+
+```sh
+codex mcp remove live-screen
+codex mcp add live-screen \
+  --env DISPLAY="$DISPLAY" \
+  --env LIVE_SCREEN_CONTROL=1 \
+  --env LIVE_SCREEN_HIDE="1password,bitwarden,bank" \
+  -- uv run --directory ~/Projects/live-screen live-screen
+```
+
+Before giving an agent control, try the stop control yourself:
+
+```sh
+cd ~/Projects/live-screen && uv run python tests/try_stop.py
+```
+
+### Other MCP clients
+
+Any client that starts stdio servers can run live-screen with this command and environment.
+Only Codex has been tested.
+
+```json
+{
+  "command": "uv",
+  "args": ["run", "--directory", "/path/to/live-screen", "live-screen"],
+  "env": { "DISPLAY": ":0" }
+}
+```
+
+## Voice
+
+Speech is recognised and generated **on your computer**, in English. Only the recognised text
+is sent to the agent. There are two ways to use it.
+
+**In your own session**, with the `talk` tool, so the agent keeps your project's context:
+
+```sh
+codex mcp remove live-screen
+codex mcp add live-screen \
+  --env DISPLAY="$DISPLAY" \
+  --env LIVE_SCREEN_CONTROL=1 \
+  --env LIVE_SCREEN_VOICE=1 \
+  -- uv run --directory ~/Projects/live-screen --extra voice live-screen
+```
+
+Add `tool_timeout_sec = 120` under `[mcp_servers.live-screen]` in `~/.codex/config.toml`,
+then say: *"Check this page with me. Talk to me about it."*
+[Full instructions](docs/guide.md#talking-with-the-agent-in-your-own-session).
+
+**As a separate voice conversation** about your screen, which you can interrupt at any time:
+
+```sh
+cd ~/Projects/live-screen && uv run --extra voice live-screen-talk
+```
+
+See the [voice guide](docs/voice.md). The first run downloads about 500 MB of speech models.
+
+## Safety and privacy
+
+- **You can see it.** A badge shows when the agent is watching, in control, or listening.
+- **You can stop it.** Move the mouse or press a key while it acts; it stays paused until you
+  click the badge. The agent cannot resume itself.
+- **You choose what it sees.** `LIVE_SCREEN_HIDE` paints matching windows black and blocks
+  input to them.
+- **Control is opt-in.** Without it the agent can only look.
+- **Nothing is written to disk.** Frames are held in memory only.
+
+> [!WARNING]
+> Every image a tool returns goes to your agent's model provider. With control on, the agent
+> can do anything you can do with a mouse and keyboard, and live-screen has no approval prompt
+> of its own: your agent's approval settings decide. Text on screen is untrusted and could try
+> to instruct the agent. Read [SECURITY.md](SECURITY.md) and the
+> [limits of window hiding](docs/guide.md#hiding-private-apps).
+
+## Performance
 
 A four-step task takes about 16 s with Codex, of which live-screen's own work is about 2 s.
-See the [latency benchmarks](docs/benchmarks.md).
+Method and results: [latency benchmarks](docs/benchmarks.md).
 
-**[Talk to it](docs/voice.md):** ask Codex about your screen by voice, with speech handled on
-your computer.
+## Documentation
 
-## Full guide
+| Document | Contents |
+| --- | --- |
+| [User guide](docs/guide.md) | Every tool and setting, stop control, private apps, monitors, troubleshooting |
+| [Voice](docs/voice.md) | The voice conversation, how it is built, and measurements |
+| [Benchmarks](docs/benchmarks.md) | Latency, and how to reproduce it |
+| [Changelog](CHANGELOG.md) | What changed in each release |
+| [Contributing](CONTRIBUTING.md) | Set up, test, and send changes |
+| [Security](SECURITY.md) | What to expect, and how to report a vulnerability |
 
-**[docs/guide.md](docs/guide.md)** covers every tool and setting, the stop control, private
-apps, monitors, windows and apps, troubleshooting and limits.
+## Project status
+
+live-screen is young (0.x): expect changes between releases. It is tested on one desktop
+setup, on X11 only. Reports from other window managers and distributions are welcome.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
+and please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+Released under the [MIT License](LICENSE).
+
+The optional `voice` extra installs third-party components under their own licenses, among them
+[espeak-ng](https://github.com/espeak-ng/espeak-ng), which is GPL-3.0. Check them before
+redistributing a bundle that includes it. `python-xlib` is LGPL.

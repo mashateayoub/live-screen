@@ -289,4 +289,4 @@ uv run python tests/try_stop.py        # try the stop control without an agent
 Planned work is tracked in the repository's
 [milestones](https://github.com/mashateayoub/live-screen/milestones): safer control,
 reliable actions (named controls, measured latency, switching monitors), and
-[live voice](voice.md), which you can already try.
+[live voice](voice.md). See [CONTRIBUTING](../CONTRIBUTING.md) to take part.
