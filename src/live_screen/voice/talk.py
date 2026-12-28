@@ -4,6 +4,7 @@ import argparse
 import os
 import queue
 import re
+import signal
 import sys
 import threading
 import tomllib
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from .brain import Codex, CodexError
 from .ears import Ended, Endpointer, SpeechDetector, Started, Transcriber, microphone
+from .echo import Room, find, is_echo, remove_echo
 from .mouth import Mouth, Sentences, Speaker, Voice
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "live-screen/voice"
@@ -25,6 +27,7 @@ OFF = [
     "memories", "goals",
 ]  # fmt: skip
 COMMAND = ["codex", "app-server", *(word for name in OFF for word in ("--disable", name))]
+QUIT = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # Ctrl+C, kill, closing the terminal
 STOP = re.compile(
     r"((ok|okay|no|please|just) )*(stop|cancel|enough|quiet|be quiet|shut up|never ?mind)"
     r"( (it|that|now|please|talking|stop))*"
@@ -35,8 +38,17 @@ def means_stop(text: str) -> bool:
     return bool(STOP.fullmatch(" ".join(re.findall(r"[a-z]+", text.lower()))))
 
 
+def unfinished(text: str) -> bool:
+    """Does it sound as if more is coming? Whisper ends a whole sentence with a mark."""
+    return text.endswith(("...", "…")) or not text.endswith((".", "!", "?"))
+
+
+ECHO = 0.7  # seconds after a sentence in which we may still hear it. You answer about then
+MOMENT = 0.7  # seconds to go on after an unfinished sentence
+
+
 class Conversation:
-    """You talk, it answers. Talking over it silences it at once."""
+    """You talk, it answers. Any sound pauses it; only words from you cancel anything."""
 
     def __init__(
         self,
@@ -44,54 +56,82 @@ class Conversation:
         brain,
         mouth: Mouth,
         show: Callable[[str, str], None],
+        echo: bool = True,
     ):
         self._transcribe = transcribe
         self._brain = brain
         self._mouth = mouth
         self._show = show
+        self._echo = echo  # could the microphone pick up what we say?
         self._heard: queue.Queue = queue.Queue()
-        self._lock = threading.Lock()
+        self._cond = threading.Condition()
         self._waiting = 0  # utterances begun but not dealt with yet
+        self._speech: list[str] = []  # what we were saying as the latest one began
+        self._unsent: list[str] = []  # what you said and Codex has not been asked yet
+        self._reply_text = ""
         self._turn: threading.Thread | None = None
         self._cancel = threading.Event()
+        self._closed = False
         threading.Thread(target=self._work, daemon=True).start()
 
     def on(self, event: Started | Ended | None) -> None:
         if isinstance(event, Started):
-            with self._lock:
+            with self._cond:
                 self._waiting += 1
+                self._speech = self._mouth.lately(ECHO)
                 self._mouth.hold()
-            self._mouth.stop()
+                self._cond.notify_all()
         elif isinstance(event, Ended):
-            self._heard.put(event.audio)
+            self._heard.put((event.audio, self._speech))
 
     def close(self) -> None:
-        self._cancel.set()
+        with self._cond:
+            self._closed = True
+            self._cancel.set()
+            self._mouth.hold()
+            self._cond.notify_all()
         self._mouth.stop()
 
     def _work(self) -> None:
         while True:
-            audio = self._heard.get()
+            audio, speech = self._heard.get()
             try:
-                self._handle(self._transcribe(audio))
+                self._handle(self._transcribe(audio, self._reply_text), speech)
             except Exception as error:
                 self._show("error", str(error))
-            with self._lock:
+            with self._cond:
                 self._waiting -= 1
-                if not self._waiting:  # nobody is talking any more
-                    self._mouth.release()
+            self._go_on()
 
-    def _handle(self, text: str) -> None:
-        if not re.search(r"\w", text):
+    def _handle(self, text: str, speech: list[str]) -> None:
+        if self._closed or not re.search(r"\w", text):
             return  # a noise: carry on with whatever was happening
+        stop = means_stop(text)
+        if not stop and self._echo and is_echo(text, speech):
+            self._show("status", f"  (its own voice: {text})")
+            return
         self._show("you", text)
         self._stop_turn()
-        if means_stop(text):
+        if stop:
+            self._unsent = []
             self._show("status", "stopped")
-            return
-        self._cancel = threading.Event()
-        self._turn = threading.Thread(target=self._reply, args=(text, self._cancel), daemon=True)
-        self._turn.start()
+        else:
+            self._unsent.append(text)
+
+    def _go_on(self) -> None:
+        """Ask what was said, or resume talking, unless you have begun to speak again."""
+        with self._cond:
+            if self._unsent and unfinished(self._unsent[-1]):
+                self._cond.wait_for(lambda: self._waiting or self._closed, MOMENT)
+            if self._waiting or self._closed:
+                return
+            text, self._unsent = " ".join(self._unsent), []
+            if text:
+                self._cancel = cancel = threading.Event()
+            self._mouth.release()
+        if text:
+            self._turn = threading.Thread(target=self._reply, args=(text, cancel), daemon=True)
+            self._turn.start()
 
     def _stop_turn(self) -> None:
         if self._turn and self._turn.is_alive():
@@ -102,17 +142,24 @@ class Conversation:
     def _reply(self, text: str, cancel: threading.Event) -> None:
         sentences = Sentences()
 
+        said: list[str] = []
+
         def say(parts: list[str]) -> None:
             for part in parts:
+                said.append(part)
+                self._reply_text = " ".join(said)[-200:]  # its names are likely to come up
                 self._show("codex", part)
                 self._mouth.say(part)
 
         try:
-            self._brain.ask(text, lambda more: say(sentences.add(more)), cancel)
+            end = self._brain.ask(text, lambda more: say(sentences.add(more)), cancel)
+            if end == "unsent":  # you went on: ask it together with that
+                self._unsent.insert(0, text)
             if not cancel.is_set():
                 say(sentences.flush())
         except CodexError as error:
-            say([f"Something went wrong. {error}"])
+            if not cancel.is_set():
+                say([f"Something went wrong. {error}"])
 
 
 def codex_config(control: bool) -> dict:
@@ -122,7 +169,8 @@ def codex_config(control: bool) -> dict:
         others = tomllib.loads((home / "config.toml").read_text()).get("mcp_servers", {})
     except (OSError, tomllib.TOMLDecodeError):
         others = {}
-    keep = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS")
+    keep = ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS",
+            "XDG_CURRENT_DESKTOP")  # fmt: skip
     env = {k: v for k, v in os.environ.items() if v and (k in keep or k.startswith("LIVE_SCREEN_"))}
     env["LIVE_SCREEN_CONTROL"] = "1" if control else "0"
     return {
@@ -156,11 +204,60 @@ def show(kind: str, text: str) -> None:
     print({"you": "  you: ", "codex": "codex: ", "error": "error: "}.get(kind, "") + text, flush=True)
 
 
+def converse(args: argparse.Namespace) -> None:
+    print("Starting...")
+    source, speaker = find("sources", args.microphone), find("sinks", args.speaker)
+    detect, endpointer = SpeechDetector(), Endpointer()
+    transcribe = Transcriber(args.whisper, str(CACHE))
+    room = codex = mouth = conversation = None
+    deaf = args.no_interrupt
+    try:
+        if not args.hear_only:
+            control = args.control or os.environ.get("LIVE_SCREEN_CONTROL") == "1"
+            voice = Voice(fetch("kokoro-v1.0.onnx"), fetch("voices-v1.0.bin"), args.voice)
+            mouth = Mouth(voice, Speaker(device=speaker))
+            # An empty folder, so no project's own Codex settings add tools back.
+            folder = CACHE / "empty"
+            folder.mkdir(parents=True, exist_ok=True)
+            codex = Codex(COMMAND, codex_config(control), args.model, cwd=str(folder), control=control)
+            conversation = Conversation(transcribe, codex, mouth, show, not args.headphones)
+            print("What you say is turned into text here, then sent to Codex with your screen.")
+            print("It can use your mouse and keyboard." if control else "It can only look.")
+            if not args.headphones:
+                try:  # last, because it records from now on
+                    room = Room(source, speaker)
+                except RuntimeError as error:  # answering itself would be worse
+                    deaf = True
+                    print(f"Can't tell what the speakers play ({error}).")
+                    print("It won't listen while it speaks, and takes a video or music for you.")
+                    print("With headphones, use --headphones.")
+        print("Listening. Press Ctrl+C to quit.")
+        for chunk in remove_echo(room) if room else microphone(source):
+            if deaf and mouth and mouth.speaking:
+                chunk = chunk * 0
+            event = endpointer.feed(chunk, detect(chunk))
+            if conversation:
+                conversation.on(event)
+            elif isinstance(event, Ended):
+                show("you", transcribe(event.audio) or "(nothing)")
+    finally:
+        for number in QUIT:  # pressing Ctrl+C again must not leave things half closed
+            signal.signal(number, signal.SIG_IGN)
+        if conversation:
+            conversation.close()
+        if room:
+            room.close()
+        if codex:
+            codex.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", action="store_true", help="let it use the mouse and keyboard")
+    parser.add_argument("--headphones", action="store_true",
+                        help="use the microphone as it is, without removing what the speakers play")  # fmt: skip
     parser.add_argument("--no-interrupt", action="store_true",
-                        help="stop listening while it speaks; use this without headphones")  # fmt: skip
+                        help="stop listening while it speaks")  # fmt: skip
     parser.add_argument("--hear-only", action="store_true",
                         help="only show what it hears; nothing is sent to Codex")  # fmt: skip
     parser.add_argument("--whisper", default="base.en", help="speech model, such as small.en")
@@ -170,40 +267,22 @@ def main() -> None:
     parser.add_argument("--speaker", help="PulseAudio sink")
     args = parser.parse_args()
 
-    print("Starting...")
-    detect, endpointer = SpeechDetector(), Endpointer()
-    transcribe = Transcriber(args.whisper, str(CACHE))
-    codex = mouth = conversation = None
+    for number in QUIT:
+        signal.signal(number, signal.default_int_handler)
+    problem = ""
     try:
-        if not args.hear_only:
-            control = args.control or os.environ.get("LIVE_SCREEN_CONTROL") == "1"
-            voice = Voice(fetch("kokoro-v1.0.onnx"), fetch("voices-v1.0.bin"), args.voice)
-            mouth = Mouth(voice, Speaker(device=args.speaker))
-            # An empty folder, so no project's own Codex settings add tools back.
-            folder = CACHE / "empty"
-            folder.mkdir(parents=True, exist_ok=True)
-            codex = Codex(COMMAND, codex_config(control), args.model, cwd=str(folder))
-            conversation = Conversation(transcribe, codex, mouth, show)
-            print("What you say is turned into text here, then sent to Codex with your screen.")
-            print("It can use your mouse and keyboard." if control else "It can only look.")
-        print("Listening. Press Ctrl+C to quit.")
-        for chunk in microphone(args.microphone):
-            if args.no_interrupt and mouth and mouth.speaking:
-                chunk = chunk * 0
-            event = endpointer.feed(chunk, detect(chunk))
-            if conversation:
-                conversation.on(event)
-            elif isinstance(event, Ended):
-                show("you", transcribe(event.audio) or "(nothing)")
+        converse(args)
     except KeyboardInterrupt:
         print()
     except (CodexError, RuntimeError, OSError) as error:
-        sys.exit(str(error))
-    finally:
-        if conversation:
-            conversation.close()
-        if codex:
-            codex.close()
+        problem = str(error)
+    if problem:
+        print(problem, file=sys.stderr)
+    # A speech model may be in the middle of a sentence on another thread, and shutting
+    # Python down under it aborts. Everything is closed by now, so just leave.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1 if problem else 0)
 
 
 if __name__ == "__main__":

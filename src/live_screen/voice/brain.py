@@ -14,7 +14,18 @@ PERSONA = (
     "speaking, so answer from it, and call see_screen only if you need a newer one. "
     "Before using other tools, say in a few words what you are about to do. "
     "The words come from speech recognition and may contain mistakes: if a request is "
-    "unclear, or would send, buy, delete or agree to something, ask first."
+    "unclear, or would send, buy, delete or agree to something, ask first. "
+    "Nothing can be uploaded to you and you can't read files, so never offer that. "
+    "If there is something you can't or won't do, say so once in a few words. "
+)
+LOOK = (
+    "You can only look at the screen: you can't click, type or open anything. If asked to, say "
+    "that it works after restarting with --control."
+)
+CONTROL = (
+    "The user is at this computer, watching. If they ask you to press play on a page or in "
+    "an app they have open, such as YouTube or Spotify, click it as you would any other "
+    "button: it plays for them, on their own computer."
 )
 
 
@@ -33,8 +44,10 @@ class Codex:
         model: str | None = None,
         effort: str = "low",
         cwd: str | None = None,
+        control: bool = False,
     ):
         self._effort = effort
+        self._instructions = PERSONA + (CONTROL if control else LOOK)
         self._lock = threading.Lock()  # guards writing, and the table of replies
         self._replies: dict[int, queue.Queue] = {}
         self._last = 0
@@ -43,6 +56,7 @@ class Codex:
         self._process = subprocess.Popen(
             command, cwd=cwd, text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True,  # Ctrl+C is for us; we close it when we are ready
         )  # fmt: skip
         threading.Thread(target=self._read, daemon=True).start()
         try:
@@ -63,7 +77,7 @@ class Codex:
         settings = {
             "ephemeral": True,
             "approvalPolicy": "never",
-            "developerInstructions": PERSONA,
+            "developerInstructions": self._instructions,
             "config": config,
         }
         if model:
@@ -123,13 +137,14 @@ class Codex:
     ) -> str:
         """Send what the user said, with the screen. Calls on_text as the reply arrives.
 
-        Returns "completed", or "interrupted" if `cancel` was set.
+        Returns "completed", or if `cancel` was set "interrupted", or "unsent" if Codex
+        never got the question.
         """
         cancel = cancel or threading.Event()
         self._events = events = queue.Queue()
         screen = self.look()
         if cancel.is_set():
-            return "interrupted"
+            return "unsent"
         turn = self.call(
             "turn/start",
             {

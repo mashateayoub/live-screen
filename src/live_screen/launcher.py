@@ -4,6 +4,7 @@ import configparser
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,8 +62,20 @@ def _read(path: Path, app_id: str, entry_path: Path | None = None) -> App | None
     command = _expand(words, entry, entry_path)
     if not command or not entry.get("Name"):
         return None
+    desktops = set(filter(None, os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")))
+    if desktops and (
+        "OnlyShowIn" in entry and not desktops & set(entry["OnlyShowIn"].split(";"))
+        or desktops & set(entry.get("NotShowIn", "").split(";"))
+    ):
+        return None
     folder = entry.get("Path")
     cwd = folder if folder and Path(folder).is_dir() else None
+    program = command[0]
+    if "/" in program:
+        program = os.path.join(cwd or "", program)
+    # Removed programs can leave their entry behind.
+    if not all(shutil.which(c) for c in (program, entry.get("TryExec") or program)):
+        return None
     return App(app_id, entry["Name"], entry.get("GenericName", ""), tuple(command), cwd)
 
 
@@ -89,7 +102,14 @@ def _expand(words: list[str], entry, entry_path: Path | None) -> list[str]:
     return out
 
 
-def find(apps: list[App], query: str) -> App:
+def _names(apps: list[App]) -> list[str]:
+    """Names to choose from, with the id where the name alone is not enough."""
+    names = [a.name for a in apps]
+    return sorted(a.name if names.count(a.name) == 1 else f"{a.name} ({a.id})" for a in apps)
+
+
+def find(apps: list[App], query: str, tell: bool = True) -> App:
+    """The one app that is meant. If none is, the error lists them, unless not to `tell`."""
     query = query.strip().lower()
     if not query:
         raise ValueError("Say which app, for example Brave or gedit.")
@@ -100,10 +120,11 @@ def find(apps: list[App], query: str) -> App:
     ]  # fmt: skip
     matches = exact or loose
     if not matches:
-        raise ValueError(f"No installed app matches {query!r}.")
+        there_is = f" There is: {', '.join(_names(apps))}." if tell else ""
+        raise ValueError(f"No installed app matches {query!r}.{there_is}")
     if len(matches) > 1:
-        names = ", ".join(sorted(a.name for a in matches)[:10])
-        raise ValueError(f"More than one app matches {query!r}: {names}. Use the exact name.")
+        names = ", ".join(_names(matches)[:10])
+        raise ValueError(f"More than one app matches {query!r}: {names}. Use the exact name or id.")
     return matches[0]
 
 

@@ -85,10 +85,13 @@ class Transcriber:
         self._language = "en" if model.endswith(".en") else None
         self(np.zeros(RATE, dtype=np.float32))  # the first run is slow; get it over with
 
-    def __call__(self, audio: np.ndarray) -> str:
+    def __call__(self, audio: np.ndarray, hint: str = "") -> str:
+        """`hint` is text with names that are likely to come up."""
         segments, _ = self._model.transcribe(
-            audio, language=self._language, beam_size=1, condition_on_previous_text=False
-        )
+            audio, language=self._language, beam_size=1, condition_on_previous_text=False,
+            hotwords=hint or None,
+            temperature=0,  # no retries: they take up to a minute, and rarely help
+        )  # fmt: skip
         # Whisper invents words for noise, but says so.
         return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
 

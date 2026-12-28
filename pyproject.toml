@@ -17,6 +17,7 @@ dependencies = [
 voice = [
     "faster-whisper>=1.2.1",
     "kokoro-onnx>=0.6.1",
+    "livekit>=1.4.0",
 ]
 
 [project.scripts]

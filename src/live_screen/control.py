@@ -228,7 +228,8 @@ class Control:
             a for a in everything if not self._privacy.hides(a.name, a.id, a.command[0])
         ]
         try:
-            app = launcher.find(shown, name)
+            # Private words may match only a window's title, so we can't leave out the right app.
+            app = launcher.find(shown, name, tell=not self._privacy)
         except ValueError:
             self._refuse_if_hidden(lambda: launcher.find(everything, name))
             raise
