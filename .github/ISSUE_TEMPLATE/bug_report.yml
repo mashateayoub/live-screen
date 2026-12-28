@@ -1,0 +1,19 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Vulnerabilities go through [private reporting](https://github.com/mashateayoub/live-screen/security/advisories/new), not here. Remove private text from anything you paste.
+  - type: textarea
+    attributes: { label: What happened, description: And what you expected instead. }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Steps to reproduce }
+    validations: { required: true }
+  - type: input
+    attributes: { label: System, placeholder: "Distribution, desktop or window manager, number of monitors" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Agent and live-screen version, placeholder: "Codex 0.180.0, live-screen 0.4.0" }
+    validations: { required: true }

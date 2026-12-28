@@ -1,8 +1,12 @@
 [project]
 name = "live-screen"
-version = "0.1.0"
+version = "0.4.0"
 description = "MCP server that lets coding agents watch your screen"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "mashateayoub" }]
+keywords = ["mcp", "computer-use", "screen", "agent", "voice", "x11"]
 requires-python = ">=3.12"
 dependencies = [
     "anyio>=4.16.0",
@@ -19,6 +23,11 @@ voice = [
     "kokoro-onnx>=0.6.1",
     "livekit>=1.4.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/mashateayoub/live-screen"
+Issues = "https://github.com/mashateayoub/live-screen/issues"
+Changelog = "https://github.com/mashateayoub/live-screen/blob/main/CHANGELOG.md"
 
 [project.scripts]
 live-screen = "live_screen.server:main"
