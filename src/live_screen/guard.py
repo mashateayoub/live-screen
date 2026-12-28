@@ -17,11 +17,14 @@ from Xlib.ext import ge, shape, xinput
 
 from .screen import connect
 
-IDLE, WATCHING, CONTROL, PAUSED = "idle", "watching", "control", "paused"
+IDLE, WATCHING, CONTROL, PAUSED, LISTENING = "idle", "watching", "control", "paused", "listening"
+PAUSED_LISTENING = "paused, listening"
 BADGES = {
     WATCHING: ("Agent can see your screen", "#1f5fbf"),
     CONTROL: ("Agent in control. Move the mouse to stop", "#b3261e"),
     PAUSED: ("Agent paused. Click here to resume", "#4a4a4a"),
+    LISTENING: ("Agent is listening to you", "#1e7a46"),
+    PAUSED_LISTENING: ("Paused, but listening. Click to resume", "#1e7a46"),
 }
 SIZE = (300, 28)
 MARGIN = 48
@@ -62,6 +65,7 @@ class Guard:
         self._acting = False
         self._controlled = False
         self._paused = False
+        self._listening = 0  # calls that have the microphone open
         self._shown = IDLE
         self._last_human = 0.0
         self._motions: list[float] = []
@@ -81,8 +85,12 @@ class Guard:
 
     def _state(self) -> str:
         if self._paused:
-            return PAUSED
-        if self._acting or self._controlled:
+            return PAUSED_LISTENING if self._listening else PAUSED
+        if self._acting:
+            return CONTROL
+        if self._listening:  # an open microphone matters more than what was done before
+            return LISTENING
+        if self._controlled:
             return CONTROL
         return WATCHING if self._watching() else IDLE
 
@@ -118,6 +126,18 @@ class Guard:
                     "The user took control. Stop, and tell them to click the "
                     "badge on their screen when they want you to continue."
                 )
+
+    @contextmanager
+    def listening(self) -> Iterator[None]:
+        """Show on the badge that the microphone is open."""
+        with self._cond:
+            self._listening += 1
+        try:
+            self.show()
+            yield
+        finally:
+            with self._cond:
+                self._listening -= 1
 
     @contextmanager
     def action(self) -> Iterator[Callable[[], None]]:
@@ -278,7 +298,7 @@ class Badge:
         if state == IDLE:
             self._window.unmap()
         else:
-            solid = [(0, 0, *SIZE)] if state == PAUSED else []
+            solid = [(0, 0, *SIZE)] if state in (PAUSED, PAUSED_LISTENING) else []
             self._window.shape_rectangles(
                 shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, solid
             )

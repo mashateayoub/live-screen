@@ -49,6 +49,44 @@ started with. Then try: "Use the live-screen tools. Look at my screen and descri
 Before giving an agent control, try the stop control yourself:
 `cd ~/Projects/live-screen && uv run python tests/try_stop.py`
 
+## Talking with the agent in your own session
+
+With the `talk` tool, an ordinary session on your project can speak to you and hear your
+answer, so you can check something together. The session keeps its context and tools.
+
+```sh
+codex mcp remove live-screen
+codex mcp add live-screen \
+  --env DISPLAY="$DISPLAY" \
+  --env LIVE_SCREEN_CONTROL=1 \
+  --env LIVE_SCREEN_VOICE=1 \
+  -- uv run --directory ~/Projects/live-screen --extra voice live-screen
+```
+
+Keep any other `--env` settings you had, such as `LIVE_SCREEN_HIDE`. The first talk loads
+the speech models, so give the tool more than Codex's usual 60 seconds by adding this line
+under `[mcp_servers.live-screen]` in `~/.codex/config.toml`:
+
+```toml
+tool_timeout_sec = 120
+```
+
+Then, in a new session: "Check the login page with me. Talk to me about it."
+
+- It speaks, then listens. The badge reads **Agent is listening to you** while the
+  microphone is open, and it is open only then.
+- You can talk over it. On speakers the first word you say over it is often misheard;
+  `--env LIVE_SCREEN_HEADPHONES=1` with headphones avoids that.
+- It can only hear you while it is calling `talk`. To stop it, say so, or press Esc.
+- Speech is handled on your computer. The words it heard go to the agent like anything
+  you type, and that session can edit your project: check what it understood before
+  agreeing to anything that is hard to undo.
+- Codex may ask you to approve the tool the first time.
+
+It needs what [voice](voice.md) needs. Other settings: `LIVE_SCREEN_MICROPHONE` and
+`LIVE_SCREEN_SPEAKER` (PulseAudio names), `LIVE_SCREEN_WHISPER` (such as `small.en`) and
+`LIVE_SCREEN_SPOKEN_VOICE` (a Kokoro voice).
+
 ## Settings
 
 Set these with `--env NAME=value` on `codex mcp add`.
@@ -57,6 +95,7 @@ Set these with `--env NAME=value` on `codex mcp add`.
 | --- | --- | --- |
 | `DISPLAY` | none | Required. Which screen to use. Pass `"$DISPLAY"`. |
 | `LIVE_SCREEN_CONTROL` | off | `1` turns on the mouse, keyboard, window and app tools. |
+| `LIVE_SCREEN_VOICE` | off | `1` adds the [`talk` tool](#talking-with-the-agent-in-your-own-session). |
 | `LIVE_SCREEN_MONITOR` | `1` | Which monitor the agent starts on: `1` is the first, `2` the second. |
 | `LIVE_SCREEN_HIDE` | none | Comma-separated words. Windows whose app name or title contains one are hidden. See [private apps](#privacy-and-private-apps). |
 

@@ -9,6 +9,7 @@ import contextlib
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterable, Iterator
@@ -40,7 +41,8 @@ class Room:
         ]  # fmt: skip
         try:
             self._recorder = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL
             )
         except OSError as error:
             raise RuntimeError(str(error)) from None
@@ -104,7 +106,7 @@ class Room:
             except RuntimeError as error:
                 problem = str(error)
             if problem != before and not self._closed.is_set():
-                print(f"Sound: {problem or 'working again'}.", flush=True)
+                print(f"Sound: {problem or 'working again'}.", file=sys.stderr, flush=True)
 
     def __iter__(self) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         size = CHUNK * 2 * 4
@@ -190,7 +192,8 @@ def find(kind: str, wanted: str | None) -> str | None:
 def _run(*command: str) -> str:
     try:
         done = subprocess.run(
-            command, capture_output=True, text=True, timeout=5, env=os.environ | {"LC_ALL": "C"}
+            command, capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL,
+            env=os.environ | {"LC_ALL": "C"},
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError(str(error)) from None

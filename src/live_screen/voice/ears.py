@@ -48,6 +48,12 @@ class Endpointer:
         self._quiet = 0 if probability > 0.35 else self._quiet + 1
         if self._quiet < self._silence and len(self._audio) < self._longest:
             return None
+        return self.flush()
+
+    def flush(self) -> Ended | None:
+        """End what is being said now, if anything."""
+        if not self._audio:
+            return None
         audio = np.concatenate(self._audio)
         self._audio = []
         self._before.clear()
@@ -105,7 +111,9 @@ def microphone(device: str | None = None) -> Iterator[np.ndarray]:
     if device:
         command.append(f"--device={device}")
     size = CHUNK * 4
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as recorder:
+    with subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
+    ) as recorder:
         try:
             while len(data := recorder.stdout.read(size)) == size:
                 yield np.frombuffer(data, dtype=np.float32)

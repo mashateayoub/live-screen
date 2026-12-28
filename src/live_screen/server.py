@@ -2,6 +2,7 @@
 
 import functools
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -411,7 +412,63 @@ def enable_control() -> None:
         mcp.add_tool(tool, annotations=risky)
 
 
+chat = None  # loaded at the first talk: the speech models are large
+
+
+async def talk(say: str = "", wait: float = 20) -> str:
+    """Speak to the user through their speakers, then hear their spoken answer as text.
+
+    Use it when the user asks you to talk with them or to check something together.
+    `say` is read aloud: a few short sentences of plain words, without Markdown, code
+    or paths. It then listens for up to `wait` seconds (at most 30) for the user to
+    start, and returns what they said; they can also talk over you. With wait=0 it
+    only speaks. Call it again to go on. If they say nothing twice, or ask you to
+    stop, stop calling it and carry on in text. What you hear may be misheard: confirm
+    before doing anything that is hard to undo.
+    """
+    cancelled = threading.Event()
+
+    def run() -> str:
+        global chat
+        with talk_lock:
+            if cancelled.is_set():
+                return ""
+            if chat is None:
+                from .voice.chat import build
+
+                chat = build()
+        if wait <= 0:
+            return chat.talk(say, 0, cancelled)
+        with guard.listening():
+            return chat.talk(say, min(wait, 30), cancelled)
+
+    try:
+        return await anyio.to_thread.run_sync(run, abandon_on_cancel=True)
+    finally:
+        cancelled.set()  # does nothing unless it is still going
+
+
+talk_lock = threading.Lock()
+
+
+def enable_voice() -> None:
+    # Codex passes few variables on, and without this one there is no sound server.
+    os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    try:
+        from .voice import chat as _  # noqa: F401
+    except ModuleNotFoundError as error:
+        print(f"No talk tool: {error}. Run with: uv run --extra voice live-screen", file=sys.stderr)
+        return
+    mcp.add_tool(talk, annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+
+
 def main() -> None:
     if os.environ.get("LIVE_SCREEN_CONTROL") == "1":
         enable_control()
+    voice = os.environ.get("LIVE_SCREEN_VOICE") == "1"
+    if voice:
+        enable_voice()
     mcp.run()
+    if voice:  # a speech model may be busy on another thread; unwinding under it aborts
+        sys.stderr.flush()  # stdout is already closed, with the protocol
+        os._exit(0)

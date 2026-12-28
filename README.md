@@ -26,6 +26,8 @@ codex mcp add live-screen --env DISPLAY="$DISPLAY" --env LIVE_SCREEN_CONTROL=1 \
 - **Act** (`LIVE_SCREEN_CONTROL=1`): `click`, `move_pointer`, `scroll`, `type_text`, `press_keys`
 - **Find and open apps:** `list_windows`, `focus_window`, `open_app`
 - **Named controls:** `list_controls`, `click_control` (buttons by name, not guesses)
+- **Talk** (`LIVE_SCREEN_VOICE=1`): `talk` lets the agent speak to you and hear your answer,
+  in your own session ([how](docs/guide.md#talking-with-the-agent-in-your-own-session))
 - **Stay safe:** move the mouse or press a key to stop it; click the badge to resume;
   `LIVE_SCREEN_HIDE` paints private windows black and blocks input to them
 
