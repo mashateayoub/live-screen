@@ -1,5 +1,9 @@
 # Voice
 
+To talk with a session you are already working in, use the
+[`talk` tool](guide.md#talking-with-the-agent-in-your-own-session) instead. What follows is
+`live-screen-talk`, a separate voice conversation about your screen.
+
 Talk with Codex about what is on your screen. In the project folder:
 
     uv run --extra voice live-screen-talk --hear-only   # check it understands you first

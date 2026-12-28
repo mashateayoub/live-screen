@@ -193,7 +193,7 @@ def fetch(name: str) -> str:
     path = CACHE / name
     if not path.exists():
         CACHE.mkdir(parents=True, exist_ok=True)
-        print(f"Downloading {name} (once)...")
+        print(f"Downloading {name} (once)...", file=sys.stderr)
         part = path.with_suffix(".part")
         urllib.request.urlretrieve(f"{KOKORO}/{name}", part)
         part.rename(path)

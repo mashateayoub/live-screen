@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -127,7 +128,7 @@ class Mouth:
             try:
                 clip = self._synthesize(text)
             except Exception as error:  # one odd sentence must not end all speech
-                print(f"Could not say {text!r}: {error}")
+                print(f"Could not say {text!r}: {error}", file=sys.stderr)
                 clip = None
             with self._cond:
                 if generation != self._generation:
@@ -151,7 +152,7 @@ class Mouth:
                 except Exception as error:  # such as no memory: try again with the next
                     problem = error
             if problem:
-                print(f"Could not play {self._playing!r}: {problem}")
+                print(f"Could not play {self._playing!r}: {problem}", file=sys.stderr)
             else:
                 self._player.wait()
             with self._cond:
@@ -183,7 +184,9 @@ class Speaker:
 
     def start(self, clip) -> None:
         self._clip, self._began = clip, time.monotonic()
-        self._process = subprocess.Popen(self._command, stdin=subprocess.PIPE)
+        self._process = subprocess.Popen(
+            self._command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL
+        )
 
     def wait(self) -> None:
         self._process.communicate(self._clip.astype("float32").tobytes())

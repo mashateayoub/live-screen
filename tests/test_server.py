@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -86,3 +87,26 @@ def test_click_that_works_is_reported_as_a_change(x11):
 
     run(name, check, LIVE_SCREEN_CONTROL="1")
     thread.join(5)
+
+
+def test_voice_is_opt_in(xvfb):
+    pytest.importorskip("faster_whisper", reason="needs the voice extra")
+
+    async def off(session):
+        assert "talk" not in {t.name for t in (await session.list_tools()).tools}
+
+    async def on(session):
+        assert "talk" in {t.name for t in (await session.list_tools()).tools}
+
+    run(xvfb, off)
+    run(xvfb, on, LIVE_SCREEN_VOICE="1")
+
+
+def test_the_server_with_voice_quits_cleanly(xvfb):
+    pytest.importorskip("faster_whisper", reason="needs the voice extra")
+    done = subprocess.run(
+        [sys.executable, "-c", "from live_screen.server import main; main()"],
+        input="", capture_output=True, text=True, timeout=60,
+        env=get_default_environment() | {"DISPLAY": xvfb, "LIVE_SCREEN_VOICE": "1"},
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr

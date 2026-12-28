@@ -5,7 +5,7 @@ import pytest
 from Xlib import X
 from Xlib.ext import xtest
 
-from live_screen.guard import CONTROL, IDLE, PAUSED, WATCHING, Guard, Paused
+from live_screen.guard import CONTROL, IDLE, LISTENING, PAUSED, WATCHING, Guard, Paused
 from live_screen.screen import LiveScreen
 
 
@@ -184,3 +184,10 @@ def test_badge_corner_is_on_a_real_monitor(monkeypatch):
     left, top, width, height = guard._corner_monitor()
     x, y = guard.badge_position((left, top, width, height))
     assert 1920 <= x and x + guard.SIZE[0] <= 3840 and y + guard.SIZE[1] <= 1080
+
+
+def test_badge_says_when_it_is_listening(x11, make_guard):
+    guard = make_guard()
+    with guard.listening():
+        assert guard.state == LISTENING
+    wait_for(lambda: guard.state == IDLE)
