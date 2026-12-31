@@ -138,6 +138,7 @@ class LiveText:
         self._waiting: list[np.ndarray] = []  # said, but not looked at yet
         self._turn = 0  # increases when an utterance starts, ends or is dropped
         self._talking = False
+        self._shown: tuple[str, str] | None = None
         threading.Thread(target=self._work, daemon=True).start()
 
     def hear(self, chunk: np.ndarray, event: Started | Ended | None) -> None:
@@ -160,7 +161,12 @@ class LiveText:
         with self._cond:
             self._turn += 1
             self._talking, self._waiting = False, []
-            self._show("", "")
+            self._put("", "")
+
+    def _put(self, sure: str, rest: str) -> None:
+        if (sure, rest) != self._shown:  # most chunks bring nothing new
+            self._shown = (sure, rest)
+            self._show(sure, rest)
 
     def _work(self) -> None:
         try:
@@ -196,7 +202,7 @@ class LiveText:
                         words = session.push(so_far)
             with self._cond:
                 if turn == self._turn:
-                    self._show(*words)
+                    self._put(*words)
 
 
 def live_text(names: str | None, show: Callable[[str, str], None], folder: Path) -> LiveText | None:

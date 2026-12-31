@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -5,7 +8,20 @@ import pytest
 from Xlib import X
 from Xlib.ext import xtest
 
-from live_screen.guard import CONTROL, IDLE, LISTENING, PAUSED, PAUSED_LISTENING, WATCHING, Guard, Paused
+from live_screen.guard import (
+    CAPTION,
+    CONTROL,
+    IDLE,
+    LISTENING,
+    PAUSED,
+    PAUSED_LISTENING,
+    SIZE,
+    WATCHING,
+    Guard,
+    Paused,
+    caption_area,
+    captions,
+)
 from live_screen.screen import LiveScreen
 
 
@@ -213,8 +229,6 @@ def test_badge_shows_listening_while_paused_and_can_still_resume(x11, make_guard
 
 
 def caption_pixels(d, guard):
-    from live_screen.guard import CAPTION, caption_area
-
     x, y, width, height = caption_area(guard.badge_position)
     assert (width, height) == CAPTION
     raw = d.screen().root.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF).data
@@ -224,17 +238,17 @@ def caption_pixels(d, guard):
 def test_your_words_show_above_the_badge_while_it_listens(x11, make_guard):
     guard = make_guard()
     with guard.listening():
-        assert guard.captions() == []
+        assert captions(x11) == []
         guard.caption("I see", "a red butt")
         wait_for(lambda: caption_pixels(x11, guard) == (0x20, 0x20, 0x20))
-        assert len(guard.captions()) == 1
-    wait_for(lambda: caption_pixels(x11, guard) == (0, 0, 0))
-    assert len(guard.captions()) == 1  # the desktop may still be drawing it
-    wait_for(lambda: guard.captions() == [])
+        left, top, width, height = caption_area(guard.badge_position)
+        assert captions(x11) == [(left, top, left + width, top + height)]
+    wait_for(lambda: captions(x11) == [])
+    assert caption_pixels(x11, guard) == (0, 0, 0)
 
 
 def test_long_words_keep_their_end(x11):
-    from live_screen.guard import CAPTION, Caption
+    from live_screen.guard import Caption
 
     caption = Caption(x11)
     caption.words = ("one two three four " * 20, "the very end")
@@ -243,20 +257,99 @@ def test_long_words_keep_their_end(x11):
     assert all(sum(caption._font.getlength(w + " ") for w, _ in line) <= CAPTION[0] - 20 for line in lines)
 
 
-def test_the_agent_never_gets_a_picture_of_your_words(x11, monkeypatch):
+@pytest.fixture
+def watching(x11, monkeypatch):
+    """The server as an agent uses it, with live text on, looking at a white screen."""
     from live_screen import server
 
-    guard = Guard(area=lambda: (0, 0, 1280, 800))
+    root = x11.screen().root
+    white = root.create_window(
+        0, 0, 1280, 800, 0, x11.screen().root_depth, override_redirect=True, background_pixel=0xFFFFFF
+    )
+    white.map()
+    x11.sync()
+    guard = Guard(watching=lambda: server.screen.running, area=lambda: (0, 0, 1280, 800))
     monkeypatch.setattr(server, "guard", guard)
-    grab = server.grabber()
+    monkeypatch.setattr(server, "live_text", True)
+    yield server
+    server.screen.switch()
+    guard.close()
+    white.destroy()
+    x11.sync()
+
+
+def caption_in(image, guard):
+    x, y, width, height = caption_area(guard.badge_position)
+    return image.crop((x, y, x + width, y + height)).getextrema()
+
+
+BLACK, WHITE = ((0, 0),) * 3, ((255, 255),) * 3
+
+
+def test_the_agent_never_gets_a_picture_of_your_words(x11, watching):
+    guard = watching.guard
+    with guard.listening():
+        guard.caption("my secret", "words")
+        wait_for(lambda: caption_pixels(x11, guard) == (0x20, 0x20, 0x20))
+        time.sleep(0.2)  # the next picture
+        image = watching.look().image
+        assert caption_in(image, guard) == BLACK
+        x, y = guard.badge_position
+        assert image.getpixel((x + 5, y + 10)) == (0x1E, 0x7A, 0x46)  # the badge does show
+    wait_for(lambda: caption_pixels(x11, guard) == (255, 255, 255))
+    time.sleep(0.2)
+    assert caption_in(watching.look().image, guard) == BLACK  # the desktop may be late to remove it
+    wait_for(lambda: caption_in(watching.look().image, guard) == WHITE)
+
+
+def test_your_words_coming_and_going_is_not_a_change_of_the_screen(x11, watching):
+    guard = watching.guard
+    before = watching.look().version
+    with guard.listening():
+        guard.caption("click", "the button")
+        wait_for(lambda: caption_in(watching.look().image, guard) == BLACK)
+        assert watching.look().version == before
+    wait_for(lambda: caption_in(watching.look().image, guard) == WHITE)
+    assert watching.look().version == before
+
+
+def test_another_agents_live_screen_does_not_get_your_words_either(x11, watching, xvfb):
+    """Each session has a live-screen of its own, and only one of them is talking."""
+    program = """
+import sys, time
+from live_screen.guard import Guard
+guard = Guard(area=lambda: (0, 0, 1280, 800))
+with guard.listening():
+    guard.caption("not for", "you")
+    print("shown", flush=True)
+    sys.stdin.readline()
+"""
+    other = subprocess.Popen(
+        [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        env=os.environ | {"DISPLAY": xvfb},
+    )  # fmt: skip
     try:
-        with guard.listening():
-            guard.caption("my secret", "words")
-            wait_for(lambda: caption_pixels(x11, guard) == (0x20, 0x20, 0x20))
-            [(x, y, width, height)] = guard.captions()
-            picture = grab()
-            assert picture.crop((x, y, x + width, y + height)).getextrema() == ((0, 0),) * 3
-            assert picture.getpixel((x + width - 5, y + height + 10)) != (0, 0, 0)  # the badge
+        assert other.stdout.readline() == "shown\n"
+        watching.look()
+        guard = watching.guard
+        wait_for(lambda: caption_pixels(x11, guard) == (0x20, 0x20, 0x20))
+        time.sleep(0.2)
+        assert caption_in(watching.look().image, guard) == BLACK
+        other.kill()  # it can't say goodbye
+        other.wait()
+        wait_for(lambda: caption_in(watching.look().image, guard) == WHITE)
     finally:
-        grab.close()
-        guard.close()
+        other.kill()
+        other.wait()
+
+
+def test_without_live_text_only_the_badge_is_left_out(monkeypatch):
+    from live_screen import server
+
+    monkeypatch.setattr(server, "_badge_in_image", lambda monitor: (964, 724))
+    monkeypatch.setattr(server, "live_text", False)
+    assert server.ours() == (964, 724, *SIZE)
+    monkeypatch.setattr(server, "live_text", True)
+    left, top, width, height = server.ours()
+    assert (left + width, top + height) == (964 + SIZE[0], 724 + SIZE[1])
+    assert (left, top) == caption_area((964, 724))[:2]

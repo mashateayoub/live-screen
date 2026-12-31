@@ -424,6 +424,8 @@ SPOKEN = ["If you upload the video or point me to a local copy, I can play it."]
         ("keep looking for.", ["Did you want me to keep looking for a local copy of “Per La Vita”?"]),
         ("yes", ["Should I send it? Say yes to go ahead."]),
         ("if you upload a video or point me", SPOKEN),
+        ("Non-blocking.", ["The call is non-blocking."]),  # not the French no
+        ("non-empty list", ["It returns a non-empty list."]),
     ],
 )
 def test_its_own_words_are_recognised(heard, spoken):
@@ -439,6 +441,8 @@ def test_its_own_words_are_recognised(heard, spoken):
         ("Forget it, go to Spotify and play Per La Vita.", ["You can click “Per La Vita” to play it."]),
         ("No", ["Should I send it, yes or no?"]),  # never lose a refusal
         ("Stop.", ["Move the mouse to stop."]),
+        ("Non.", ["The call is non-blocking."]),
+        ("Non, pas ça.", ["Non, pas ça."]),
         ("Don't send it", ["I don't send it until you agree."]),
         ("Play the first video.", ["Do you want me to play the third video?"]),
         ("You can't play it here.", ["You can play it here."]),

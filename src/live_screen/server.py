@@ -17,8 +17,8 @@ from . import accessibility, windows
 from .timing import span
 from .control import HIDDEN as HIDDEN_WINDOW
 from .control import Control
-from .guard import SIZE, Guard, badge_position
-from .privacy import Privacy, Private, private_grabber, without
+from .guard import SIZE, Guard, badge_position, caption_area, without_captions
+from .privacy import Privacy, Private, private_grabber
 from .screen import (
     Frame,
     LiveScreen,
@@ -49,6 +49,7 @@ privacy = Privacy.from_env()
 
 current = MONITOR  # the monitor being watched; use_monitor changes it
 view_lock = threading.RLock()  # an action stays on one monitor from start to finish
+live_text = os.environ.get("LIVE_SCREEN_VOICE") == "1" and bool(os.environ.get("LIVE_SCREEN_LIVE_TEXT"))
 switches = 0  # how often the watched monitor, or its shape, has changed
 pictured: int | None = None  # `switches` when the agent last got a picture
 watched: tuple[int, int, int, int] | None = None  # the area capture was started for
@@ -66,19 +67,23 @@ def _badge_in_image(monitor: int) -> tuple[int, int]:
     return x - left, y - top
 
 
-def words_shown() -> list[tuple[int, int, int, int]]:
-    """Where the user's own live words are, as left, top, right, bottom."""
-    return [(x, y, x + width, y + height) for x, y, width, height in guard.captions()]
+def ours() -> tuple[int, int, int, int]:
+    """The part of the picture that only we change: the badge, and with live text also the
+    words above it. Always both, because starting to leave them out would be a change."""
+    x, y = _badge_in_image(current)
+    if not live_text:
+        return x, y, *SIZE
+    left, top, width, _ = caption_area((x, y))
+    return left, top, width, y + SIZE[1] - top
 
 
 def grabber() -> Callable[[], PILImage.Image]:
-    origin = bounds()[:2]
-    return without(mss_grabber(current), words_shown, origin)
+    return without_captions(lambda: mss_grabber(current), bounds()[:2])
 
 
 screen = LiveScreen(
     private_grabber(grabber, privacy, lambda: bounds()[:2]),
-    ignore=lambda: (*_badge_in_image(current), *SIZE),
+    ignore=ours,
 )
 guard = Guard(watching=lambda: screen.running, area=bounds)
 
@@ -465,6 +470,8 @@ talk_lock = threading.Lock()
 def enable_voice() -> None:
     # Codex passes few variables on, and without this one there is no sound server.
     os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    # Hugging Face's downloader may log to standard output, which carries the protocol.
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     try:
         from .voice import chat as _  # noqa: F401
     except ModuleNotFoundError as error:

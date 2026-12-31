@@ -175,7 +175,8 @@ def _refuses(word: str) -> bool:
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[\w']+", text.lower().replace("’", "'"))
+    # The "non-" of "non-blocking" is not the French no.
+    return re.findall(r"\bnon-(?=\w)|[\w']+", text.lower().replace("’", "'"))
 
 
 def find(kind: str, wanted: str | None) -> str | None:

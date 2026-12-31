@@ -1,7 +1,10 @@
 """Live text and the choice of speech model, with fakes for the models."""
 
+import asyncio
+import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -95,12 +98,29 @@ def test_hearing_never_waits_for_it(shown):
 def test_each_utterance_starts_afresh(shown):
     engine = Engine()
     live = follow(shown, engine)
-    for _ in range(3):
-        live.hear(CHUNKS, Started(CHUNKS))
-        wait_for(lambda: len(shown) > _)
+    for i in (1, 2, 3):
+        live.hear(CHUNKS, Started(np.ones(i, dtype=np.float32)))
+        wait_for(lambda: len(shown) == i)
         live.hear(CHUNKS, Ended(CHUNKS))
-    assert shown == [("", f"en {CHUNK}")] * 3
+    assert shown == [("", "en 1"), ("", "en 2"), ("", "en 3")]
     assert engine.open == 1
+
+
+def test_words_are_drawn_again_only_when_they_change(shown):
+    engine = Engine()
+    live = follow(shown, engine)
+    done = []
+    session = engine.start("en")
+    session.push = lambda audio: done.append(1) or ("", "same")
+    engine.start = lambda language: session
+    live.hear(CHUNKS, Started(CHUNKS))
+    for i in range(5):
+        wait_for(lambda: len(done) > i)
+        live.hear(CHUNKS, None)
+    wait_for(lambda: len(done) == 6)
+    live.clear()
+    live.clear()
+    assert shown == [("", "same"), ("", "")]
 
 
 def test_the_language_is_corrected_once_it_is_clear_and_remembered(shown):
@@ -218,13 +238,18 @@ def test_models_are_fetched_once_and_then_found_offline(monkeypatch, tmp_path, c
 
 
 @pytest.mark.parametrize(
-    "text", ["Stop.", "Arrête !", "Non, arrête.", "Ça suffit.", "Stop, s'il te plaît.", "Laisse tomber."]
-)
+    "text",
+    [
+        "Stop.", "Arrête !", "Non, arrête.", "Ça suffit.", "Stop, s'il te plaît.", "Laisse tomber.",
+        "S'il te plaît, arrête.", "S'il vous plaît, arrêtez.", "Taisez-vous.",
+        "Non-stop.",  # how Parakeet writes a spoken "Non, stop!"
+    ],
+)  # fmt: skip
 def test_stop_words_in_english_and_french(text):
     assert talk.means_stop(text)
 
 
-@pytest.mark.parametrize("text", ["Arrête la vidéo.", "Stop the video.", "Annule ma commande.", "Non."])
+@pytest.mark.parametrize("text", ["Arrête la vidéo.", "Stop the video.", "Annule ma commande.", "Non.", "S'il te plaît."])
 def test_not_every_stop_is_for_it(text):
     assert not talk.means_stop(text)
 
@@ -233,3 +258,82 @@ def test_live_text_stays_out_of_a_file(capsys):
     talk.show_live("so", "far")
     talk.show("you", "hello")
     assert capsys.readouterr().out == "  you: hello\n"
+
+
+def test_in_the_terminal_the_words_that_may_change_are_grey_and_fit(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True, raising=False)
+    monkeypatch.setattr(talk.shutil, "get_terminal_size", lambda: os.terminal_size((20, 5)))
+    for words in (("so", "far"), ("", "far"), ("so", ""), ("a long beginning", "and end"), ("", "")):
+        talk.show_live(*words)
+    grey, plain = "\x1b[2m", "\x1b[0m"
+    assert capsys.readouterr().out.split(talk.CLEAR)[1:] == [
+        f"  ... so {grey}far{plain}",
+        f"  ... {grey}far{plain}",
+        f"  ... so{grey}{plain}",
+        f"  ... nning {grey}and end{plain}",
+        "",
+    ]
+
+
+@pytest.fixture
+def pretend(monkeypatch, tmp_path):
+    """live-screen-talk --hear-only, with fakes for the models and the microphone."""
+    events = [None, Started(CHUNKS), None, Ended(CHUNKS), None]
+    made = SimpleNamespace(fetched=[], heard=[], order=[])
+
+    class Live:
+        def hear(self, chunk, event):
+            made.heard.append(event)
+
+        def clear(self):
+            made.order.append("clear")
+
+    monkeypatch.setattr(talk, "SpeechDetector", lambda: lambda chunk: 0.0)
+    monkeypatch.setattr(talk, "Endpointer", lambda: SimpleNamespace(feed=lambda chunk, level: events.pop(0)))
+    monkeypatch.setattr(talk, "transcriber", lambda name, folder: lambda audio: made.order.append("words") or "Hi.")
+    monkeypatch.setattr(talk, "live_text", lambda names, show, folder: names and Live())
+    monkeypatch.setattr(talk, "fetch", lambda name: made.fetched.append(name) or name)
+    monkeypatch.setattr(talk, "microphone", lambda source: iter([CHUNKS] * 5))
+    monkeypatch.setattr(talk.signal, "signal", lambda *a: None)
+    made.arguments = SimpleNamespace(
+        microphone=None, speaker=None, hearing="parakeet", live_text="en", no_interrupt=False,
+        hear_only=True, headphones=False,
+    )  # fmt: skip
+    return made
+
+
+def test_live_text_gets_everything_and_makes_way_for_the_real_words(pretend, capsys):
+    talk.converse(pretend.arguments)
+    assert [type(event).__name__ for event in pretend.heard] == [
+        "NoneType", "Started", "NoneType", "Ended", "NoneType",
+    ]  # fmt: skip
+    assert pretend.order == ["clear", "words"]
+    assert "  you: Hi." in capsys.readouterr().out
+
+
+def test_one_run_downloads_the_voice_too(pretend):
+    """The guide says to run it once before `talk`, which can't wait for a download."""
+    pretend.arguments.live_text = None
+    talk.converse(pretend.arguments)
+    assert pretend.fetched == ["kokoro-v1.0.onnx", "voices-v1.0.bin"]
+
+
+def test_the_talk_tool_shows_live_text_above_the_badge(monkeypatch):
+    from live_screen import server
+    from live_screen.voice import chat
+
+    shows = []
+    monkeypatch.setattr(chat, "build", lambda show: shows.append(show) or SimpleNamespace(talk=lambda *a: "Said."))
+    monkeypatch.setattr(server, "chat", None)
+    assert asyncio.run(server.talk("hello", 0)) == "Said."
+    assert shows == [server.guard.caption]
+
+
+def test_downloads_do_not_write_to_the_protocol(monkeypatch):
+    from live_screen import server
+
+    monkeypatch.setenv("HF_HUB_DISABLE_XET", "")  # so that it is put back afterwards
+    monkeypatch.delenv("HF_HUB_DISABLE_XET")
+    monkeypatch.setattr(server.mcp, "add_tool", lambda *a, **k: None)
+    server.enable_voice()
+    assert os.environ["HF_HUB_DISABLE_XET"] == "1"

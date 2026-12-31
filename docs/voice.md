@@ -58,8 +58,10 @@ speak, the usual one first: `en`, `fr`, `es`, `it`, `pt` and `de` are possible.
 
 - It is only for you to look at. A smaller model writes it, so it makes more mistakes; what is
   sent comes from the main model once you have finished, and can differ.
-- The agent doesn't get it: the place where it shows is black in the agent's pictures. Other
-  programs that record your screen do see it.
+- Above the badge, the agent doesn't get it: that place is black in the pictures of every agent
+  that uses live-screen. Other programs that record your screen do see it.
+- In the terminal, the agent can see it like the rest of the terminal, if that window is
+  visible on the screen it watches.
 - It downloads 30 MB per language group, and uses about 200 MB of memory and half a processor
   core while you speak.
 

@@ -33,7 +33,8 @@ QUIT = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # Ctrl+C, kill, closing t
 STOP = re.compile(
     r"((ok|okay|no|please|just) )*(stop|cancel|enough|quiet|be quiet|shut up|never ?mind)"
     r"( (it|that|now|please|talking|stop))*"
-    r"|((ok|non|bon) )*(stop|arrête|arrêtez|annule|annulez|ça suffit|tais toi|laisse tomber)"
+    r"|((ok|non|bon|s il te plaît|s il vous plaît) )*"
+    r"(stop|arrête|arrêtez|annule|annulez|ça suffit|tais toi|taisez vous|laisse tomber)"
     r"( (ça|tout|maintenant|de parler|s il te plaît|s il vous plaît|stop|arrête))*"
 )
 
@@ -210,6 +211,7 @@ def fetch(name: str) -> str:
 
 
 CLEAR = "\r\x1b[K"  # wipes the live text off the line
+GREY, PLAIN = "\x1b[2m", "\x1b[0m"
 
 
 def show(kind: str, text: str) -> None:
@@ -222,7 +224,9 @@ def show_live(sure: str, rest: str) -> None:
     if sys.stdout.isatty():
         room = shutil.get_terminal_size().columns - len("  ... ") - 1
         text = f"{sure} {rest}".strip()[-room:]
-        print(CLEAR + (f"  ... {text}" if text else ""), end="", flush=True)
+        final = max(0, len(text) - len(rest))
+        text = f"  ... {text[:final]}{GREY}{text[final:]}{PLAIN}" if text else ""
+        print(CLEAR + text, end="", flush=True)
 
 
 def converse(args: argparse.Namespace) -> None:
@@ -231,12 +235,13 @@ def converse(args: argparse.Namespace) -> None:
     detect, endpointer = SpeechDetector(), Endpointer()
     transcribe = transcriber(args.hearing, CACHE)
     live = live_text(args.live_text, show_live, CACHE)
+    speech = fetch("kokoro-v1.0.onnx"), fetch("voices-v1.0.bin")  # so that one run gets it all
     room = codex = mouth = conversation = None
     deaf = args.no_interrupt
     try:
         if not args.hear_only:
             control = args.control or os.environ.get("LIVE_SCREEN_CONTROL") == "1"
-            voice = Voice(fetch("kokoro-v1.0.onnx"), fetch("voices-v1.0.bin"), args.voice)
+            voice = Voice(*speech, args.voice)
             mouth = Mouth(voice, Speaker(device=speaker))
             # An empty folder, so no project's own Codex settings add tools back.
             folder = CACHE / "empty"

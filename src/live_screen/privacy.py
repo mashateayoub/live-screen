@@ -132,23 +132,6 @@ def _touches(start: tuple[int, int], end: tuple[int, int], rect: Rect) -> bool:
     return True
 
 
-def without(
-    grab: Callable[[], Image.Image],
-    areas: Callable[[], list[Rect]],
-    origin: tuple[int, int],
-) -> Callable[[], Image.Image]:
-    """Black out what we show the user but not the agent."""
-
-    def covered() -> Image.Image:
-        before = areas()
-        image = grab()
-        blackout(image, origin, [*before, *areas()])
-        return image
-
-    covered.close = getattr(grab, "close", lambda: None)
-    return covered
-
-
 def private_grabber(
     make_grabber: Callable[[], Callable[[], Image.Image]],
     privacy: Privacy,

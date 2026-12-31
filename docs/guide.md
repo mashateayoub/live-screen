@@ -95,7 +95,7 @@ It needs what [voice](voice.md) needs. Other settings:
 
 The first use downloads about 1 GB of speech models. That can take longer than the agent
 waits, so run `uv run --extra voice live-screen-talk --hear-only` once first, and stop it with
-Ctrl+C when it says it is listening.
+Ctrl+C when it says it is listening. For live text, add `--live-text en,fr` to that command.
 
 ## Settings
 
