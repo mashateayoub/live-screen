@@ -10,6 +10,7 @@ from collections.abc import Callable
 import anyio.to_thread
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
+from PIL import Image as PILImage
 from Xlib import display
 
 from . import accessibility, windows
@@ -17,7 +18,7 @@ from .timing import span
 from .control import HIDDEN as HIDDEN_WINDOW
 from .control import Control
 from .guard import SIZE, Guard, badge_position
-from .privacy import Privacy, Private, private_grabber
+from .privacy import Privacy, Private, private_grabber, without
 from .screen import (
     Frame,
     LiveScreen,
@@ -65,8 +66,18 @@ def _badge_in_image(monitor: int) -> tuple[int, int]:
     return x - left, y - top
 
 
+def words_shown() -> list[tuple[int, int, int, int]]:
+    """Where the user's own live words are, as left, top, right, bottom."""
+    return [(x, y, x + width, y + height) for x, y, width, height in guard.captions()]
+
+
+def grabber() -> Callable[[], PILImage.Image]:
+    origin = bounds()[:2]
+    return without(mss_grabber(current), words_shown, origin)
+
+
 screen = LiveScreen(
-    private_grabber(lambda: mss_grabber(current), privacy, lambda: bounds()[:2]),
+    private_grabber(grabber, privacy, lambda: bounds()[:2]),
     ignore=lambda: (*_badge_in_image(current), *SIZE),
 )
 guard = Guard(watching=lambda: screen.running, area=bounds)
@@ -436,7 +447,7 @@ async def talk(say: str = "", wait: float = 20) -> str:
             if chat is None:
                 from .voice.chat import build
 
-                chat = build()
+                chat = build(guard.caption)
         if wait <= 0:
             return chat.talk(say, 0, cancelled)
         with guard.listening():

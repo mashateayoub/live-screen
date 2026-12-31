@@ -83,9 +83,19 @@ Then, in a new session: "Check the login page with me. Talk to me about it."
   agreeing to anything that is hard to undo.
 - Codex may ask you to approve the tool the first time.
 
-It needs what [voice](voice.md) needs. Other settings: `LIVE_SCREEN_MICROPHONE` and
-`LIVE_SCREEN_SPEAKER` (PulseAudio names), `LIVE_SCREEN_WHISPER` (such as `small.en`) and
-`LIVE_SCREEN_SPOKEN_VOICE` (a Kokoro voice).
+It needs what [voice](voice.md) needs. Other settings:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `LIVE_SCREEN_LIVE_TEXT` | off | Languages you speak, such as `en,fr`: shows your words above the badge while you speak. Needs a [one-time build](voice.md#live-text). |
+| `LIVE_SCREEN_HEARING` | `parakeet` | Speech model. `base.en` needs less memory but makes more mistakes. |
+| `LIVE_SCREEN_SPOKEN_VOICE` | `af_heart` | A Kokoro voice. |
+| `LIVE_SCREEN_HEADPHONES` | off | `1` uses the microphone as it is. |
+| `LIVE_SCREEN_MICROPHONE`, `LIVE_SCREEN_SPEAKER` | your defaults | PulseAudio names. |
+
+The first use downloads about 1 GB of speech models. That can take longer than the agent
+waits, so run `uv run --extra voice live-screen-talk --hear-only` once first, and stop it with
+Ctrl+C when it says it is listening.
 
 ## Settings
 

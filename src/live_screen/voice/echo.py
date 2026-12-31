@@ -146,7 +146,7 @@ def _frame(samples: np.ndarray) -> rtc.AudioFrame:
     return rtc.AudioFrame(bytearray(data.tobytes()), RATE, 1, FRAME)
 
 
-REFUSALS = {"no", "not", "dont", "stop", "cancel", "wait"}
+REFUSALS = {"no", "not", "dont", "stop", "cancel", "wait", "non", "pas", "arrête", "arrêtez", "annule"}
 
 
 def is_echo(heard: str, spoken: list[str]) -> bool:
@@ -175,7 +175,7 @@ def _refuses(word: str) -> bool:
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
+    return re.findall(r"[\w']+", text.lower().replace("’", "'"))
 
 
 def find(kind: str, wanted: str | None) -> str | None:

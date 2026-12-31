@@ -13,7 +13,7 @@ Talk with Codex about what is on your screen. In the project folder:
 You need Codex signed in, and `parec` and `pacat` (package `pulseaudio-utils`). To
 talk over it on speakers you also need PipeWire's `pw-record` and `pw-link` (package
 `pipewire-bin`); without them it doesn't listen while it speaks, and takes what a video
-says for your words. The first start downloads about 500 MB of speech models. Just speak;
+says for your words. The first start downloads about 1 GB of speech models. Just speak;
 press Ctrl+C to quit.
 
 - **Interrupt it** by talking. It goes quiet at once, and answers what you say next.
@@ -29,8 +29,13 @@ press Ctrl+C to quit.
   you, say it again.
 - **With headphones** you can add `--headphones` to skip both.
 - **If it still answers itself**, add `--no-interrupt`. You then can't talk over it.
-- **If it mishears you**, try `--whisper small.en`: about 2 s slower. For other languages
-  `--whisper small` may work, but it still speaks with an English voice.
+- **Languages:** it understands English, French and 19 other European languages, and works
+  out by itself which one it hears. Not Arabic, nor those written in Cyrillic or Greek
+  letters: `--hearing small` may do for them, but is much slower. It always speaks with an
+  English voice.
+- **If your computer is short of memory**, `--hearing base.en` (English only) needs about
+  0.4 GB instead of 1 GB, but makes more mistakes.
+- **To see your words as you say them**, see [live text](#live-text).
 
 While it runs, **everything said near the microphone is turned into text on your computer
 and sent to Codex** with a picture of your screen. Private apps stay hidden as usual
@@ -39,14 +44,36 @@ Codex's shell, file, web and helper-agent tools, and your other MCP servers, are
 off, and it is not allowed to read your files. With `--control` there are no permission
 prompts; it is told to ask you before sending, buying or deleting, but that is an instruction, not a lock.
 
+## Live text
+
+Shows what it understands while you are still speaking: on the last line of the terminal, or
+above the badge when an agent uses the `talk` tool. Grey words may still change. It is off
+until you build a small library, once. That needs [Rust](https://rustup.rs) 1.85 or newer:
+
+    scripts/build-live-text.sh
+    uv run --extra voice live-screen-talk --live-text en,fr
+
+For `talk`, add `--env LIVE_SCREEN_LIVE_TEXT=en,fr` to `codex mcp add`. Name the languages you
+speak, the usual one first: `en`, `fr`, `es`, `it`, `pt` and `de` are possible.
+
+- It is only for you to look at. A smaller model writes it, so it makes more mistakes; what is
+  sent comes from the main model once you have finished, and can differ.
+- The agent doesn't get it: the place where it shows is black in the agent's pictures. Other
+  programs that record your screen do see it.
+- It downloads 30 MB per language group, and uses about 200 MB of memory and half a processor
+  core while you speak.
+
 # How it's built
 
 ## Decision (#8)
 
 Open-source speech on your computer, with Codex doing the thinking.
 
-- **Hearing:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) with the
-  `base.en` model.
+- **Hearing:** NVIDIA's [Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+  (CC BY 4.0), in the [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)
+  run by [onnx-asr](https://github.com/istupakov/onnx-asr). Until 0.4 it was
+  [faster-whisper](https://github.com/SYSTRAN/faster-whisper) with the `base.en` model, which
+  is still there. [Why it changed](#parakeet-or-whisper-38).
 - **Thinking and acting:** Codex, using the live-screen tools.
 - **Speaking:** [Kokoro](https://github.com/thewh1teagle/kokoro-onnx), the full model.
   It uses espeak-ng, which is GPL-licensed, to work out pronunciation.
@@ -72,6 +99,50 @@ they do when you use Codex today. Codex's model is not open source.
 | int8 | 1.50 | 3.10 | 0.61 |
 
 The smaller int8 model is slower here.
+
+### Parakeet or Whisper (#38)
+
+2026-12-31, on a busy computer (load 10 to 20 on 12 threads), with recordings of real people:
+34 sentences in each language, and 200 clips of someone saying yes, no, stop, left or right.
+"Voices" means six other people talking at once behind the speaker.
+
+| recordings | words wrong: Parakeet | `base.en` | median seconds: Parakeet | `base.en` |
+| --- | --- | --- | --- | --- |
+| English, about 10 s each | 5.3% | 9.3% | 1.29 | 1.63 |
+| with voices 10 dB quieter | 9.5% | 18.4% | 1.01 | 1.38 |
+| with voices 5 dB quieter | 20.8% | 36.1% | 0.80 | 1.17 |
+| French | 6.8% | - | 1.04 | - |
+| with voices 10 dB quieter | 9.8% | - | 1.05 | - |
+| with voices 5 dB quieter | 22.6% | - | 1.05 | - |
+| one word | 7.0% | 6.5% | 0.41 | 1.26 |
+
+`small.en` was as accurate as Parakeet (5.4% on 14 of the sentences) but took 4.5 s. Whisper's
+`small`, the earlier advice for French, had 16% wrong and took 5.3 s.
+
+Parakeet needs about 1 GB of memory, against 0.4 GB, and a 660 MB download. It wrote nothing
+for silence, hiss, hum and clicks. Two of its habits had to be dealt with:
+
+- **Quiet or clipped speech**, as when you talk over the agent on speakers, came out empty or as
+  "Yeah.": a "stop" that turned into a "yes". Making it louder and adding a little silence
+  around it ended that. In 112 variations of recorded interruptions: 19 such results before, none
+  after, and 6% of words wrong against 15% for `base.en`.
+- **The wrong alphabet.** It can't be told your language, and wrote half of the single "stop"s
+  as "Стоп". It is now kept to Latin letters, which is why it can't do Russian, Ukrainian,
+  Bulgarian or Greek here. A single short word can still land in another language ("yes" as "jest").
+
+### Live text (#39)
+
+[TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Apache 2.0) and its
+[library](https://github.com/dkaraush/tinyasr), as in [Hush](https://github.com/GuigsEvt/hush),
+a dictation app for Macs that this follows. Measured on 12 of the English sentences:
+
+| | processor time per second of speech | first word shows after | holds up the final text |
+| --- | --- | --- | --- |
+| TinyASR, one thread | 0.5 s | 0.8 s | no |
+| Parakeet again and again on what was said so far | 2.5 to 3.4 s | 1.1 s | up to 1.3 s |
+
+An [ONNX version](https://huggingface.co/istupakov/tinyasr-onnx) would need no Rust, but can't
+go on from where it was, so it takes 1.4 s, and it is marked GPL-3.0.
 
 ### Hearing (Whisper, int8)
 
@@ -166,6 +237,7 @@ if Codex has to ask for the screen. A task with several clicks takes longer
 ## Run it yourself
 
     uv run --extra voice python bench/voice.py                  # downloads about 1 GB once
+    uv run --extra voice python bench/hearing.py                # recordings of real people
     uv run python bench/run.py --agent codex --ask              # uses your Codex plan
     uv run python bench/run.py --agent codex --ask --attach
     uv run --extra voice python bench/talk.py                   # a whole conversation

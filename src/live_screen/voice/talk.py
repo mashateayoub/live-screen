@@ -4,6 +4,7 @@ import argparse
 import os
 import queue
 import re
+import shutil
 import signal
 import sys
 import threading
@@ -13,8 +14,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .brain import Codex, CodexError
-from .ears import Ended, Endpointer, SpeechDetector, Started, Transcriber, microphone
+from .ears import Ended, Endpointer, SpeechDetector, Started, microphone, transcriber
 from .echo import Room, find, is_echo, remove_echo
+from .live import live_text
 from .mouth import Mouth, Sentences, Speaker, Voice
 
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "live-screen/voice"
@@ -31,15 +33,22 @@ QUIT = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # Ctrl+C, kill, closing t
 STOP = re.compile(
     r"((ok|okay|no|please|just) )*(stop|cancel|enough|quiet|be quiet|shut up|never ?mind)"
     r"( (it|that|now|please|talking|stop))*"
+    r"|((ok|non|bon) )*(stop|arrête|arrêtez|annule|annulez|ça suffit|tais toi|laisse tomber)"
+    r"( (ça|tout|maintenant|de parler|s il te plaît|s il vous plaît|stop|arrête))*"
 )
 
 
+def hearing(env=os.environ) -> str:
+    """The speech model to use. LIVE_SCREEN_WHISPER is what the setting was called in 0.4."""
+    return env.get("LIVE_SCREEN_HEARING") or env.get("LIVE_SCREEN_WHISPER") or "parakeet"
+
+
 def means_stop(text: str) -> bool:
-    return bool(STOP.fullmatch(" ".join(re.findall(r"[a-z]+", text.lower()))))
+    return bool(STOP.fullmatch(" ".join(re.findall(r"[^\W\d_]+", text.lower()))))
 
 
 def unfinished(text: str) -> bool:
-    """Does it sound as if more is coming? Whisper ends a whole sentence with a mark."""
+    """Does it sound as if more is coming? The speech models end a whole sentence with a mark."""
     return text.endswith(("...", "…")) or not text.endswith((".", "!", "?"))
 
 
@@ -200,15 +209,28 @@ def fetch(name: str) -> str:
     return str(path)
 
 
+CLEAR = "\r\x1b[K"  # wipes the live text off the line
+
+
 def show(kind: str, text: str) -> None:
-    print({"you": "  you: ", "codex": "codex: ", "error": "error: "}.get(kind, "") + text, flush=True)
+    label = {"you": "  you: ", "codex": "codex: ", "error": "error: "}.get(kind, "")
+    print((CLEAR if sys.stdout.isatty() else "") + label + text, flush=True)
+
+
+def show_live(sure: str, rest: str) -> None:
+    """On the last line of the terminal, to be replaced by what was really heard."""
+    if sys.stdout.isatty():
+        room = shutil.get_terminal_size().columns - len("  ... ") - 1
+        text = f"{sure} {rest}".strip()[-room:]
+        print(CLEAR + (f"  ... {text}" if text else ""), end="", flush=True)
 
 
 def converse(args: argparse.Namespace) -> None:
     print("Starting...")
     source, speaker = find("sources", args.microphone), find("sinks", args.speaker)
     detect, endpointer = SpeechDetector(), Endpointer()
-    transcribe = Transcriber(args.whisper, str(CACHE))
+    transcribe = transcriber(args.hearing, CACHE)
+    live = live_text(args.live_text, show_live, CACHE)
     room = codex = mouth = conversation = None
     deaf = args.no_interrupt
     try:
@@ -236,6 +258,10 @@ def converse(args: argparse.Namespace) -> None:
             if deaf and mouth and mouth.speaking:
                 chunk = chunk * 0
             event = endpointer.feed(chunk, detect(chunk))
+            if live:
+                live.hear(chunk, event)
+                if isinstance(event, Ended):
+                    live.clear()
             if conversation:
                 conversation.on(event)
             elif isinstance(event, Ended):
@@ -260,7 +286,11 @@ def main() -> None:
                         help="stop listening while it speaks")  # fmt: skip
     parser.add_argument("--hear-only", action="store_true",
                         help="only show what it hears; nothing is sent to Codex")  # fmt: skip
-    parser.add_argument("--whisper", default="base.en", help="speech model, such as small.en")
+    parser.add_argument("--hearing", "--whisper", default=hearing(), metavar="MODEL",
+                        help='speech model: "parakeet" (default), or a Whisper one such as base.en')  # fmt: skip
+    parser.add_argument("--live-text", default=os.environ.get("LIVE_SCREEN_LIVE_TEXT"),
+                        metavar="LANGUAGES",
+                        help='show your words while you speak them, in these languages: "en,fr"')  # fmt: skip
     parser.add_argument("--voice", default="af_heart", help="Kokoro voice")
     parser.add_argument("--model", help="Codex model (default: yours)")
     parser.add_argument("--microphone", help="PulseAudio source")

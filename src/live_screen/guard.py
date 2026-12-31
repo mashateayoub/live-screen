@@ -27,6 +27,8 @@ BADGES = {
     PAUSED_LISTENING: ("Paused, but listening. Click to resume", "#1e7a46"),
 }
 SIZE = (300, 28)
+CAPTION = (460, 48)  # your words while you speak, above the badge
+FADE = 0.5  # seconds a desktop may go on drawing a window that is gone
 MARGIN = 48
 TICK = 0.02
 SETTLE = 0.3  # quiet time needed before an action starts
@@ -71,6 +73,20 @@ class Guard:
         self._motions: list[float] = []
         self.badge_position = (0, 0)
         self._moved = False
+        self._words = ("", "")  # what the user is saying: the final part, and the rest
+        self._captions: dict[Area, float] = {}  # where they are shown, and until when
+
+    def caption(self, sure: str, rest: str) -> None:
+        """Show the user what is understood of what they are saying."""
+        with self._cond:
+            self._words = (sure, rest)
+
+    def captions(self) -> list[Area]:
+        """Where the user's words are, or just were, on the screen."""
+        with self._cond:
+            now = time.monotonic()
+            self._captions = {a: until for a, until in self._captions.items() if until > now}
+            return list(self._captions)
 
     def relocate(self) -> None:
         """The watched monitor changed: move the badge there."""
@@ -138,6 +154,8 @@ class Guard:
         finally:
             with self._cond:
                 self._listening -= 1
+                if not self._listening:
+                    self._words = ("", "")
 
     @contextmanager
     def action(self) -> Iterator[Callable[[], None]]:
@@ -169,6 +187,7 @@ class Guard:
             with self._cond:
                 self._error = error
                 self._started = False
+                self._captions = dict.fromkeys(self._captions, time.monotonic() + FADE)
                 self._cond.notify_all()
 
     def _loop(self) -> None:
@@ -191,6 +210,7 @@ class Guard:
         escape = d.keysym_to_keycode(0xFF1B)
         badge = Badge(d, self._area() if self._area else None)
         self.badge_position = badge.position
+        caption = Caption(d)
         ignored = self._ignored_devices(d)
         while not self._closed:
             with self._cond:
@@ -198,9 +218,12 @@ class Guard:
                     self._controlled = False
                 state = self._state()
                 moved, self._moved = self._moved, False
+                words = self._words
             if moved and self._area:
                 badge.place(self._area())
                 self.badge_position = badge.position
+            if words != caption.words or moved and any(words):
+                self._write(caption, words, badge.position)
             if state != self._shown:
                 badge.show(state)
                 with self._cond:
@@ -213,6 +236,7 @@ class Guard:
                 event = d.next_event()
                 if event.type == X.Expose:
                     badge.draw()
+                    caption.draw()
                 elif event.type == ge.GenericEventCode and isinstance(
                     event.data, bytes
                 ):
@@ -221,6 +245,21 @@ class Guard:
                         self._human(event.evtype, detail, escape, badge, root)
                 elif event.type == X.MappingNotify:
                     d.refresh_keyboard_mapping(event)
+
+    def _write(self, caption: "Caption", words: tuple[str, str], badge: tuple[int, int]) -> None:
+        """Note where the words are before they show, and until after they are gone."""
+        gone = time.monotonic() + FADE
+        area = caption_area(badge)
+        with self._cond:
+            for other in self._captions:
+                if other != area:
+                    self._captions[other] = min(self._captions[other], gone)
+            if any(words):
+                self._captions[area] = float("inf")
+        caption.show(words, area)
+        if not any(words):
+            with self._cond:
+                self._captions = dict.fromkeys(self._captions, time.monotonic() + FADE)
 
     def _ignored_devices(self, d) -> set[int]:
         # Master devices repeat what their slaves report, so skip them too.
@@ -258,12 +297,69 @@ def badge_position(area: Area) -> tuple[int, int]:
     return left + width - SIZE[0] - 16, top + height - SIZE[1] - MARGIN
 
 
+def caption_area(badge: tuple[int, int]) -> Area:
+    """Above the badge, with the same right edge."""
+    return badge[0] + SIZE[0] - CAPTION[0], badge[1] - CAPTION[1] - 6, *CAPTION
+
+
 def _corner_monitor() -> Area:
     """The real monitor nearest the bottom right. The desktop's own corner may be empty
     space when monitors differ in size."""
     with connect() as session:
         shown = [(m["left"], m["top"], m["width"], m["height"]) for m in session.monitors[1:]]
     return max(shown, key=lambda m: (m[0] + m[2], m[1] + m[3]))
+
+
+class Caption:
+    """What the user is saying, as two lines of text that clicks pass through."""
+
+    def __init__(self, d):
+        self._d = d
+        self.words = ("", "")
+        self._font = ImageFont.load_default(14)
+        screen = d.screen()
+        self._window = screen.root.create_window(
+            0, 0, *CAPTION, 0, screen.root_depth, override_redirect=True, event_mask=X.ExposureMask
+        )
+        self._window.set_wm_name("live-screen caption")
+        self._window.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
+        self._gc = self._window.create_gc()
+
+    def show(self, words: tuple[str, str], area: Area) -> None:
+        self.words = words
+        if any(words):
+            self._window.configure(x=area[0], y=area[1], stack_mode=X.Above)
+            self._window.map()
+            self.draw()
+        else:
+            self._window.unmap()
+        self._d.sync()
+
+    def draw(self) -> None:
+        if not any(self.words):
+            return
+        image = Image.new("RGB", CAPTION, "#202020")
+        draw = ImageDraw.Draw(image)
+        for row, line in enumerate(self._lines()):
+            x = 10.0
+            for word, sure in line:
+                draw.text((x, 5 + row * 19), word, fill="white" if sure else "#a8a8a8", font=self._font)
+                x += self._font.getlength(word + " ")
+        self._window.put_pil_image(self._gc, 0, 0, image)
+
+    def _lines(self) -> list[list[tuple[str, bool]]]:
+        """The last two lines, each as words and whether they are final."""
+        sure, rest = self.words
+        lines: list[list[tuple[str, bool]]] = [[]]
+        width = 0.0
+        for word in [*((w, True) for w in sure.split()), *((w, False) for w in rest.split())]:
+            length = self._font.getlength(word[0] + " ")
+            if lines[-1] and width + length > CAPTION[0] - 20:
+                lines.append([])
+                width = 0.0
+            lines[-1].append(word)
+            width += length
+        return lines[-2:]
 
 
 class Badge:

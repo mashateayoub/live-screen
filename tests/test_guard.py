@@ -210,3 +210,53 @@ def test_badge_shows_listening_while_paused_and_can_still_resume(x11, make_guard
         x, y = guard.badge_position
         click(x11, x + 10, y + 10)
         wait_for(lambda: guard.state == LISTENING)
+
+
+def caption_pixels(d, guard):
+    from live_screen.guard import CAPTION, caption_area
+
+    x, y, width, height = caption_area(guard.badge_position)
+    assert (width, height) == CAPTION
+    raw = d.screen().root.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF).data
+    return raw[2], raw[1], raw[0]
+
+
+def test_your_words_show_above_the_badge_while_it_listens(x11, make_guard):
+    guard = make_guard()
+    with guard.listening():
+        assert guard.captions() == []
+        guard.caption("I see", "a red butt")
+        wait_for(lambda: caption_pixels(x11, guard) == (0x20, 0x20, 0x20))
+        assert len(guard.captions()) == 1
+    wait_for(lambda: caption_pixels(x11, guard) == (0, 0, 0))
+    assert len(guard.captions()) == 1  # the desktop may still be drawing it
+    wait_for(lambda: guard.captions() == [])
+
+
+def test_long_words_keep_their_end(x11):
+    from live_screen.guard import CAPTION, Caption
+
+    caption = Caption(x11)
+    caption.words = ("one two three four " * 20, "the very end")
+    lines = caption._lines()
+    assert len(lines) == 2 and lines[-1][-1] == ("end", False)
+    assert all(sum(caption._font.getlength(w + " ") for w, _ in line) <= CAPTION[0] - 20 for line in lines)
+
+
+def test_the_agent_never_gets_a_picture_of_your_words(x11, monkeypatch):
+    from live_screen import server
+
+    guard = Guard(area=lambda: (0, 0, 1280, 800))
+    monkeypatch.setattr(server, "guard", guard)
+    grab = server.grabber()
+    try:
+        with guard.listening():
+            guard.caption("my secret", "words")
+            wait_for(lambda: caption_pixels(x11, guard) == (0x20, 0x20, 0x20))
+            [(x, y, width, height)] = guard.captions()
+            picture = grab()
+            assert picture.crop((x, y, x + width, y + height)).getextrema() == ((0, 0),) * 3
+            assert picture.getpixel((x + width - 5, y + height + 10)) != (0, 0, 0)  # the badge
+    finally:
+        grab.close()
+        guard.close()

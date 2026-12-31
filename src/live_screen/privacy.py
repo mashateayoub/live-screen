@@ -99,13 +99,14 @@ class Privacy:
     def covers(self, d: display.Display, x: int, y: int) -> bool:
         return any(l <= x < r and t <= y < b for l, t, r, b in self.rects(d))
 
-    def mask(self, image: Image.Image, origin: tuple[int, int], rects: list[Rect]) -> None:
-        draw = ImageDraw.Draw(image)
-        for left, top, right, bottom in rects:
-            draw.rectangle(
-                (left - origin[0], top - origin[1], right - origin[0] - 1, bottom - origin[1] - 1),
-                fill=(0, 0, 0),
-            )
+
+def blackout(image: Image.Image, origin: tuple[int, int], rects: list[Rect]) -> None:
+    draw = ImageDraw.Draw(image)
+    for left, top, right, bottom in rects:
+        draw.rectangle(
+            (left - origin[0], top - origin[1], right - origin[0] - 1, bottom - origin[1] - 1),
+            fill=(0, 0, 0),
+        )
 
 
 def _touches(start: tuple[int, int], end: tuple[int, int], rect: Rect) -> bool:
@@ -129,6 +130,23 @@ def _touches(start: tuple[int, int], end: tuple[int, int], rect: Rect) -> bool:
             if low > high:
                 return False
     return True
+
+
+def without(
+    grab: Callable[[], Image.Image],
+    areas: Callable[[], list[Rect]],
+    origin: tuple[int, int],
+) -> Callable[[], Image.Image]:
+    """Black out what we show the user but not the agent."""
+
+    def covered() -> Image.Image:
+        before = areas()
+        image = grab()
+        blackout(image, origin, [*before, *areas()])
+        return image
+
+    covered.close = getattr(grab, "close", lambda: None)
+    return covered
 
 
 def private_grabber(
@@ -178,7 +196,7 @@ def private_grabber(
                 except Exception:
                     return Image.new("RGB", grab().size)
                 if before == after == known and began - since >= STILL:
-                    privacy.mask(image, (left, top), known)
+                    blackout(image, (left, top), known)
                     return image
                 if before != after or after != known:
                     known, since = after, time.monotonic()

@@ -611,7 +611,7 @@ def talk():
 
 
 def hear(conversation, text):
-    conversation.on(Started())
+    conversation.on(Started(None))
     conversation.on(Ended(text))
 
 
@@ -624,7 +624,7 @@ def test_talking_over_it_silences_it_at_once_and_asks_the_new_question(talk):
     talk.player.block = True
     hear(talk, "please wait")
     assert until(lambda: talk.player.played)
-    talk.on(Started())
+    talk.on(Started(None))
     assert talk.player.stopped.is_set()  # before anything has been transcribed
     talk.on(Ended("hello"))
     assert until(lambda: talk.brain.asked == ["please wait", "hello"])
@@ -725,7 +725,7 @@ def test_what_codex_did_not_get_yet_is_sent_with_what_follows(talk):
 
 def test_a_sentence_cut_in_two_is_asked_as_one(talk):
     hear(talk, "Go to Spotify and")
-    talk.on(Started())
+    talk.on(Started(None))
     time.sleep(0.05)
     assert talk.brain.asked == []
     talk.on(Ended("play the first song."))
@@ -743,9 +743,9 @@ def test_an_unfinished_sentence_is_given_a_moment(talk):
 
 
 def test_words_followed_by_a_noise_are_still_asked(talk):
-    talk.on(Started())
+    talk.on(Started(None))
     talk.on(Ended("hello."))
-    talk.on(Started())
+    talk.on(Started(None))
     talk.on(Ended(""))
     assert until(lambda: talk.brain.asked == ["hello."])
 
