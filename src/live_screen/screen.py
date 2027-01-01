@@ -19,19 +19,30 @@ def thumbnail(image: Image.Image, ignore: tuple[int, int, int, int] | None = Non
     image pixels) is blanked, so our own badge appearing doesn't count as a change."""
     small = image.convert("L").resize(THUMB)
     if ignore:
-        sx, sy = THUMB[0] / image.width, THUMB[1] / image.height
-        left, top, width, height = ignore
-        box = (
-            int(left * sx) - 1, int(top * sy) - 1,
-            int((left + width) * sx) + 2, int((top + height) * sy) + 2,
-        )  # fmt: skip
-        small.paste(0, box)
+        small.paste(0, _cells(ignore, image.size))
     return small
+
+
+def _cells(area: tuple[int, int, int, int], size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """The thumbnail cells that an area of the picture touches."""
+    sx, sy = THUMB[0] / size[0], THUMB[1] / size[1]
+    left, top, width, height = area
+    return (
+        int(left * sx) - 1, int(top * sy) - 1,
+        int((left + width) * sx) + 2, int((top + height) * sy) + 2,
+    )  # fmt: skip
 
 
 def changed(before: Image.Image, after: Image.Image) -> bool:
     histogram = ImageChops.difference(before, after).histogram()
     return sum(histogram[PIXEL_DELTA + 1 :]) >= MIN_CELLS
+
+
+def _blank(small: Image.Image, cells: set) -> Image.Image:
+    small = small.copy()
+    for box in cells:
+        small.paste(0, box)
+    return small
 
 
 def jpeg(image: Image.Image, max_side: int, quality: int = 80) -> bytes:
@@ -131,6 +142,7 @@ class LiveScreen:
         self._image: Image.Image | None = None
         self._grabbed_at = 0.0
         self._baseline: Image.Image | None = None
+        self._covered: set = set()  # thumbnail cells blacked out in the baseline
         self._version = 0
         self._error: Exception | None = None
         self._source = 0  # increases when capture moves to another monitor
@@ -206,13 +218,22 @@ class LiveScreen:
                 started = time.monotonic()
                 image = grab()
                 small = thumbnail(image, self._ignore() if self._ignore else None)
+                covered = {_cells(area, image.size) for area in image.info.get("covered", ())}
                 with self._cond:
                     if source != self._source:
                         return  # switched away while grabbing
                     # Compare with the last *version*, so slow changes add up.
-                    if self._baseline is None or changed(self._baseline, small):
-                        self._baseline = small
+                    # What we blacked out, now or then, says nothing about the screen.
+                    hidden = self._covered | covered
+                    if self._baseline is None or changed(
+                        _blank(self._baseline, hidden), _blank(small, hidden)
+                    ):
+                        self._baseline, self._covered = small, covered
                         self._version += 1
+                    elif covered != self._covered:  # take what is there now, or newly isn't
+                        for box in hidden:
+                            self._baseline.paste(small.crop(box), box)
+                        self._covered = covered
                     self._image, self._grabbed_at = image, started
                     self._cond.notify_all()
                     if (

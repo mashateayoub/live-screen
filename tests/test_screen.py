@@ -224,3 +224,26 @@ def test_a_slow_capture_is_waited_for_however_short_the_timeout():
     first = screen.read()
     time.sleep(0.1)  # the next capture is under way, so it is too old to use
     assert screen.read(since=first.version, timeout=0.2) is None  # no change, and no error
+
+
+def test_covering_something_up_is_not_a_change_but_the_rest_still_counts():
+    screen, covered = Image.new("RGB", (1920, 1080), "white"), []
+
+    def grab():
+        image = screen.copy()
+        for left, top, width, height in covered:
+            image.paste((0, 0, 0), (left, top, left + width, top + height))
+        image.info["covered"] = list(covered)
+        return image
+
+    live = LiveScreen(lambda: grab, fps=100, idle=5)
+    version = live.read().version
+    area = (1400, 900, 460, 48)
+    covered.append(area)
+    assert live.read().version == version
+    screen.paste((0, 0, 0), (100, 100, 700, 500))  # a real change, while covered
+    assert live.read().version == version + 1
+    covered.clear()
+    assert live.read().version == version + 1
+    screen.paste((0, 0, 0), (1400, 900, 1860, 948))  # where the cover was
+    assert live.read().version == version + 2

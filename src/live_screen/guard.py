@@ -317,7 +317,13 @@ def without_captions(
     def covered() -> Image.Image:
         before = look()
         image = grab()
-        blackout(image, origin, [*before, *look()])
+        areas = {*before, *look()}
+        blackout(image, origin, areas)
+        # So that their coming and going doesn't count as a change of the screen.
+        image.info["covered"] = [
+            (left - origin[0], top - origin[1], right - left, bottom - top)
+            for left, top, right, bottom in areas
+        ]
         return image
 
     def close() -> None:

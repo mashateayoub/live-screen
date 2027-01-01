@@ -270,7 +270,6 @@ def watching(x11, monkeypatch):
     x11.sync()
     guard = Guard(watching=lambda: server.screen.running, area=lambda: (0, 0, 1280, 800))
     monkeypatch.setattr(server, "guard", guard)
-    monkeypatch.setattr(server, "live_text", True)
     yield server
     server.screen.switch()
     guard.close()
@@ -343,13 +342,33 @@ with guard.listening():
         other.wait()
 
 
-def test_without_live_text_only_the_badge_is_left_out(monkeypatch):
-    from live_screen import server
-
-    monkeypatch.setattr(server, "_badge_in_image", lambda monitor: (964, 724))
-    monkeypatch.setattr(server, "live_text", False)
-    assert server.ours() == (964, 724, *SIZE)
-    monkeypatch.setattr(server, "live_text", True)
-    left, top, width, height = server.ours()
-    assert (left + width, top + height) == (964 + SIZE[0], 724 + SIZE[1])
-    assert (left, top) == caption_area((964, 724))[:2]
+def test_another_agents_words_are_not_a_change_of_the_screen(x11, watching, xvfb):
+    """This session may have no live text of its own."""
+    program = """
+import sys
+from live_screen.guard import Guard
+guard = Guard(area=lambda: (0, 0, 1280, 800))
+with guard.listening():
+    guard.caption("not for", "you")
+    print("shown", flush=True)
+    sys.stdin.readline()
+"""
+    before = watching.look().version
+    other = subprocess.Popen(
+        [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        env=os.environ | {"DISPLAY": xvfb},
+    )  # fmt: skip
+    try:
+        assert other.stdout.readline() == "shown\n"
+        guard = watching.guard
+        wait_for(lambda: caption_in(watching.look().image, guard) == BLACK)
+        # Its badge is where ours is, so the words are all that could differ.
+        assert watching.look().version == before
+        other.stdin.close()
+        other.wait(5)
+        wait_for(lambda: caption_in(watching.look().image, guard) == WHITE)
+        time.sleep(0.2)
+        assert watching.look().version == before
+    finally:
+        other.kill()
+        other.wait()

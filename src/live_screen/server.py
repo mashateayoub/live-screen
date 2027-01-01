@@ -17,7 +17,7 @@ from . import accessibility, windows
 from .timing import span
 from .control import HIDDEN as HIDDEN_WINDOW
 from .control import Control
-from .guard import SIZE, Guard, badge_position, caption_area, without_captions
+from .guard import SIZE, Guard, badge_position, without_captions
 from .privacy import Privacy, Private, private_grabber
 from .screen import (
     Frame,
@@ -49,7 +49,6 @@ privacy = Privacy.from_env()
 
 current = MONITOR  # the monitor being watched; use_monitor changes it
 view_lock = threading.RLock()  # an action stays on one monitor from start to finish
-live_text = os.environ.get("LIVE_SCREEN_VOICE") == "1" and bool(os.environ.get("LIVE_SCREEN_LIVE_TEXT"))
 switches = 0  # how often the watched monitor, or its shape, has changed
 pictured: int | None = None  # `switches` when the agent last got a picture
 watched: tuple[int, int, int, int] | None = None  # the area capture was started for
@@ -67,23 +66,13 @@ def _badge_in_image(monitor: int) -> tuple[int, int]:
     return x - left, y - top
 
 
-def ours() -> tuple[int, int, int, int]:
-    """The part of the picture that only we change: the badge, and with live text also the
-    words above it. Always both, because starting to leave them out would be a change."""
-    x, y = _badge_in_image(current)
-    if not live_text:
-        return x, y, *SIZE
-    left, top, width, _ = caption_area((x, y))
-    return left, top, width, y + SIZE[1] - top
-
-
 def grabber() -> Callable[[], PILImage.Image]:
     return without_captions(lambda: mss_grabber(current), bounds()[:2])
 
 
 screen = LiveScreen(
     private_grabber(grabber, privacy, lambda: bounds()[:2]),
-    ignore=ours,
+    ignore=lambda: (*_badge_in_image(current), *SIZE),
 )
 guard = Guard(watching=lambda: screen.running, area=bounds)
 
