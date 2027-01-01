@@ -10,13 +10,14 @@ from collections.abc import Callable
 import anyio.to_thread
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
+from PIL import Image as PILImage
 from Xlib import display
 
 from . import accessibility, windows
 from .timing import span
 from .control import HIDDEN as HIDDEN_WINDOW
 from .control import Control
-from .guard import SIZE, Guard, badge_position
+from .guard import SIZE, Guard, badge_position, without_captions
 from .privacy import Privacy, Private, private_grabber
 from .screen import (
     Frame,
@@ -65,8 +66,12 @@ def _badge_in_image(monitor: int) -> tuple[int, int]:
     return x - left, y - top
 
 
+def grabber() -> Callable[[], PILImage.Image]:
+    return without_captions(lambda: mss_grabber(current), bounds()[:2])
+
+
 screen = LiveScreen(
-    private_grabber(lambda: mss_grabber(current), privacy, lambda: bounds()[:2]),
+    private_grabber(grabber, privacy, lambda: bounds()[:2]),
     ignore=lambda: (*_badge_in_image(current), *SIZE),
 )
 guard = Guard(watching=lambda: screen.running, area=bounds)
@@ -436,7 +441,7 @@ async def talk(say: str = "", wait: float = 20) -> str:
             if chat is None:
                 from .voice.chat import build
 
-                chat = build()
+                chat = build(guard.caption)
         if wait <= 0:
             return chat.talk(say, 0, cancelled)
         with guard.listening():
@@ -454,6 +459,8 @@ talk_lock = threading.Lock()
 def enable_voice() -> None:
     # Codex passes few variables on, and without this one there is no sound server.
     os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    # Hugging Face's downloader may log to standard output, which carries the protocol.
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     try:
         from .voice import chat as _  # noqa: F401
     except ModuleNotFoundError as error:

@@ -1,9 +1,12 @@
 """Hear when someone starts and stops talking, and what they said."""
 
 import subprocess
+import sys
+import unicodedata
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -14,7 +17,9 @@ SECOND = RATE / CHUNK  # chunks per second
 
 @dataclass(frozen=True)
 class Started:
-    """Someone began talking."""
+    """Someone began talking. `audio` is what led up to it, their first word included."""
+
+    audio: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -43,7 +48,7 @@ class Endpointer:
                 return None
             self._audio = list(self._before)
             self._quiet = 0
-            return Started()
+            return Started(np.concatenate(self._audio))
         self._audio.append(chunk)
         self._quiet = 0 if probability > 0.35 else self._quiet + 1
         if self._quiet < self._silence and len(self._audio) < self._longest:
@@ -100,6 +105,84 @@ class Transcriber:
         )  # fmt: skip
         # Whisper invents words for noise, but says so.
         return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
+
+
+PARAKEET = "istupakov/parakeet-tdt-0.6b-v3-onnx"  # NVIDIA's Parakeet v3, CC BY 4.0
+PARAKEET_REVISION = "14bad591109f9512ad41f964d38c55b3c5d4a67e"
+PARAKEET_FILES = [
+    "config.json", "vocab.txt", "encoder-model.int8.onnx", "decoder_joint-model.int8.onnx",
+]  # fmt: skip
+
+
+class Parakeet:
+    """Parakeet v3, on the CPU. Works out which language it hears, of the 21 European ones
+    it knows that are written in Latin letters."""
+
+    def __init__(self, folder: str | Path | None = None):
+        import onnx_asr
+        from onnxruntime import SessionOptions
+
+        options = SessionOptions()
+        # As for Kokoro: leave room for the rest, and don't keep cores busy while waiting.
+        options.intra_op_num_threads = 4
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        options.enable_cpu_mem_arena = False  # it would keep up to 0.5 GB more after a long one
+        self._model = onnx_asr.load_model(
+            "nemo-parakeet-tdt-0.6b-v3",
+            download(PARAKEET, PARAKEET_REVISION, PARAKEET_FILES, folder),
+            quantization="int8", sess_options=options, providers=["CPUExecutionProvider"],
+        )  # fmt: skip
+        self._only_latin(self._model.asr)
+        self(np.zeros(RATE, dtype=np.float32))  # the first run is slow; get it over with
+
+    def __call__(self, audio: np.ndarray, hint: str = "") -> str:
+        """It has no use for a `hint`."""
+        # Quiet or clipped speech, as when you talk over it, came out empty or as "Yeah."
+        loud = audio * (0.7 / max(float(np.abs(audio).max()), 1e-3))
+        edge = np.zeros(round(0.3 * RATE), dtype=np.float32)
+        padded = np.concatenate([edge, loud, edge]).astype(np.float32)
+        return self._model.recognize(padded, sample_rate=RATE).strip()
+
+    @staticmethod
+    def _only_latin(model) -> None:
+        """It can't be told the language, and wrote one "stop" in two as "Стоп"."""
+        foreign = np.array([
+            any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in model._vocab[i])
+            for i in range(model._vocab_size)
+        ])  # fmt: skip
+        decode = model._decode
+
+        def latin(*args):
+            scores, *rest = decode(*args)
+            return np.where(foreign, -np.inf, scores), *rest
+
+        model._decode = latin
+
+
+def transcriber(name: str, folder: str | Path | None = None) -> Parakeet | Transcriber:
+    """The speech model called `name`: "parakeet", or one of Whisper's, such as "small.en"."""
+    return Parakeet(folder) if name == "parakeet" else Transcriber(name, folder and str(folder))
+
+
+def download(repository: str, revision: str, files: list[str], folder: str | Path | None) -> Path:
+    """The folder with those files from Hugging Face. Only goes online if one is missing."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    def find(offline: bool) -> Path:
+        return Path(snapshot_download(
+            repository, revision=revision, allow_patterns=files, cache_dir=folder,
+            local_files_only=offline,
+        ))  # fmt: skip
+
+    try:
+        found = find(offline=True)
+        if all((found / file).exists() for file in files):
+            return found
+    except LocalEntryNotFoundError:
+        pass
+    print(f"Downloading {repository} (once)...", file=sys.stderr, flush=True)
+    return find(offline=False)
 
 
 def microphone(device: str | None = None) -> Iterator[np.ndarray]:

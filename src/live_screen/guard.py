@@ -12,9 +12,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from PIL import Image, ImageDraw, ImageFont
-from Xlib import X, display
+from Xlib import X, Xatom, display, error
 from Xlib.ext import ge, shape, xinput
 
+from .privacy import Rect, blackout
 from .screen import connect
 
 IDLE, WATCHING, CONTROL, PAUSED, LISTENING = "idle", "watching", "control", "paused", "listening"
@@ -27,6 +28,9 @@ BADGES = {
     PAUSED_LISTENING: ("Paused, but listening. Click to resume", "#1e7a46"),
 }
 SIZE = (300, 28)
+CAPTION = (460, 48)  # your words while you speak, above the badge
+CAPTIONS = "_LIVE_SCREEN_CAPTIONS"  # lists the windows with those, of every live-screen that runs
+FADE = 0.5  # seconds a desktop may go on drawing a window that is gone
 MARGIN = 48
 TICK = 0.02
 SETTLE = 0.3  # quiet time needed before an action starts
@@ -71,6 +75,12 @@ class Guard:
         self._motions: list[float] = []
         self.badge_position = (0, 0)
         self._moved = False
+        self._words = ("", "")  # what the user is saying: the final part, and the rest
+
+    def caption(self, sure: str, rest: str) -> None:
+        """Show the user what is understood of what they are saying."""
+        with self._cond:
+            self._words = (sure, rest)
 
     def relocate(self) -> None:
         """The watched monitor changed: move the badge there."""
@@ -138,6 +148,8 @@ class Guard:
         finally:
             with self._cond:
                 self._listening -= 1
+                if not self._listening:
+                    self._words = ("", "")
 
     @contextmanager
     def action(self) -> Iterator[Callable[[], None]]:
@@ -191,6 +203,7 @@ class Guard:
         escape = d.keysym_to_keycode(0xFF1B)
         badge = Badge(d, self._area() if self._area else None)
         self.badge_position = badge.position
+        caption = Caption(d)
         ignored = self._ignored_devices(d)
         while not self._closed:
             with self._cond:
@@ -198,9 +211,12 @@ class Guard:
                     self._controlled = False
                 state = self._state()
                 moved, self._moved = self._moved, False
+                words = self._words
             if moved and self._area:
                 badge.place(self._area())
                 self.badge_position = badge.position
+            if words != caption.words or moved and any(words):
+                caption.show(words, caption_area(badge.position))
             if state != self._shown:
                 badge.show(state)
                 with self._cond:
@@ -213,6 +229,7 @@ class Guard:
                 event = d.next_event()
                 if event.type == X.Expose:
                     badge.draw()
+                    caption.draw()
                 elif event.type == ge.GenericEventCode and isinstance(
                     event.data, bytes
                 ):
@@ -258,12 +275,133 @@ def badge_position(area: Area) -> tuple[int, int]:
     return left + width - SIZE[0] - 16, top + height - SIZE[1] - MARGIN
 
 
+def caption_area(badge: tuple[int, int]) -> Area:
+    """Above the badge, with the same right edge."""
+    return badge[0] + SIZE[0] - CAPTION[0], badge[1] - CAPTION[1] - 6, *CAPTION
+
+
+def captions(d) -> list[Rect]:
+    """Where the user's words are on the screen now, whichever live-screen shows them."""
+    found = []
+    listed = d.screen().root.get_full_property(d.intern_atom(CAPTIONS), Xatom.WINDOW)
+    for number in listed.value if listed else []:
+        window = d.create_resource_object("window", number)
+        try:
+            if window.get_wm_name() != Caption.NAME:
+                continue  # the number went to another program's window
+            if window.get_attributes().map_state == X.IsViewable:
+                g = window.get_geometry()
+                found.append((g.x, g.y, g.x + g.width, g.y + g.height))
+        except error.XError:
+            continue  # that live-screen has ended
+    return found
+
+
+def without_captions(
+    make_grabber: Callable[[], Callable[[], Image.Image]], origin: tuple[int, int]
+) -> Callable[[], Image.Image]:
+    """Black out the user's words in every picture: they are not for the agent."""
+    grab = make_grabber()
+    try:
+        d = display.Display()  # used only on the capture thread
+    except Exception:
+        grab.close()
+        raise
+    seen: dict[Rect, float] = {}  # and until when it may still be on the screen
+
+    def look() -> list[Rect]:
+        now = time.monotonic()
+        seen.update(dict.fromkeys(captions(d), now + FADE))
+        return [area for area, until in seen.items() if until > now]
+
+    def covered() -> Image.Image:
+        before = look()
+        image = grab()
+        areas = {*before, *look()}
+        blackout(image, origin, areas)
+        # So that their coming and going doesn't count as a change of the screen.
+        image.info["covered"] = [
+            (left - origin[0], top - origin[1], right - left, bottom - top)
+            for left, top, right, bottom in areas
+        ]
+        return image
+
+    def close() -> None:
+        try:
+            grab.close()
+        finally:
+            d.close()
+
+    covered.close = close
+    return covered
+
+
 def _corner_monitor() -> Area:
     """The real monitor nearest the bottom right. The desktop's own corner may be empty
     space when monitors differ in size."""
     with connect() as session:
         shown = [(m["left"], m["top"], m["width"], m["height"]) for m in session.monitors[1:]]
     return max(shown, key=lambda m: (m[0] + m[2], m[1] + m[3]))
+
+
+class Caption:
+    """What the user is saying, as two lines of text that clicks pass through."""
+
+    NAME = "live-screen caption"
+
+    def __init__(self, d):
+        self._d = d
+        self._listed = False
+        self.words = ("", "")
+        self._font = ImageFont.load_default(14)
+        screen = d.screen()
+        self._window = screen.root.create_window(
+            0, 0, *CAPTION, 0, screen.root_depth, override_redirect=True, event_mask=X.ExposureMask
+        )
+        self._window.set_wm_name(self.NAME)
+        self._window.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, [])
+        self._gc = self._window.create_gc()
+
+    def show(self, words: tuple[str, str], area: Area) -> None:
+        self.words = words
+        if any(words):
+            if not self._listed:  # before it shows, so that no picture has it
+                self._listed = True
+                self._d.screen().root.change_property(
+                    self._d.intern_atom(CAPTIONS), Xatom.WINDOW, 32, [self._window.id], X.PropModeAppend
+                )
+            self._window.configure(x=area[0], y=area[1], stack_mode=X.Above)
+            self._window.map()
+            self.draw()
+        else:
+            self._window.unmap()
+        self._d.sync()
+
+    def draw(self) -> None:
+        if not any(self.words):
+            return
+        image = Image.new("RGB", CAPTION, "#202020")
+        draw = ImageDraw.Draw(image)
+        for row, line in enumerate(self._lines()):
+            x = 10.0
+            for word, sure in line:
+                draw.text((x, 5 + row * 19), word, fill="white" if sure else "#a8a8a8", font=self._font)
+                x += self._font.getlength(word + " ")
+        self._window.put_pil_image(self._gc, 0, 0, image)
+
+    def _lines(self) -> list[list[tuple[str, bool]]]:
+        """The last two lines, each as words and whether they are final."""
+        sure, rest = self.words
+        lines: list[list[tuple[str, bool]]] = [[]]
+        width = 0.0
+        for word in [*((w, True) for w in sure.split()), *((w, False) for w in rest.split())]:
+            length = self._font.getlength(word[0] + " ")
+            if lines[-1] and width + length > CAPTION[0] - 20:
+                lines.append([])
+                width = 0.0
+            lines[-1].append(word)
+            width += length
+        return lines[-2:]
 
 
 class Badge:

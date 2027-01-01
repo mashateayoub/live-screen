@@ -3,6 +3,22 @@
 Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Voice understands French and 19 other European languages besides English, and works out
+  which one it hears.
+- Live text: your words on screen while you speak, after a one-time build.
+- `bench/hearing.py` compares speech models on recordings of real people.
+
+### Changed
+
+- Speech is recognised with Parakeet v3 instead of Whisper `base.en`: fewer mistakes, and
+  faster. It downloads 660 MB more and needs about 1 GB of memory. `LIVE_SCREEN_HEARING=base.en`
+  or `--hearing base.en` brings the old one back; `LIVE_SCREEN_WHISPER` and `--whisper` still work.
+- "Arrête", "annule" and "ça suffit" stop it too.
+
 ## [0.4.0] - 2026-12-28
 
 First public release.

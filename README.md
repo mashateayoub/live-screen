@@ -102,8 +102,8 @@ Only Codex has been tested.
 
 ## Voice
 
-Speech is recognised and generated **on your computer**, in English. Only the recognised text
-is sent to the agent. There are two ways to use it.
+Speech is recognised and generated **on your computer**. It understands English, French and
+other European languages, and speaks English. Only the recognised text is sent to the agent. There are two ways to use it.
 
 **In your own session**, with the `talk` tool, so the agent keeps your project's context:
 
@@ -126,7 +126,8 @@ then say: *"Check this page with me. Talk to me about it."*
 cd ~/Projects/live-screen && uv run --extra voice live-screen-talk
 ```
 
-See the [voice guide](docs/voice.md). The first run downloads about 500 MB of speech models.
+It can also [show your words while you speak](docs/voice.md#live-text). See the
+[voice guide](docs/voice.md). The first run downloads about 1 GB of speech models.
 
 ## Safety and privacy
 
@@ -178,3 +179,10 @@ Released under the [MIT License](LICENSE).
 The optional `voice` extra installs third-party components under their own licenses, among them
 [espeak-ng](https://github.com/espeak-ng/espeak-ng), which is GPL-3.0. Check them before
 redistributing a bundle that includes it. `python-xlib` is LGPL.
+
+Speech is recognised with NVIDIA's
+[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in an
+[ONNX conversion](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Live text uses
+Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) (Apache 2.0), an idea taken from
+[Hush](https://github.com/GuigsEvt/hush).

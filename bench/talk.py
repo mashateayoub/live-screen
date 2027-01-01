@@ -19,9 +19,9 @@ from pathlib import Path
 import numpy as np
 from run import start_xvfb
 
-from live_screen.voice.ears import Transcriber
+from live_screen.voice.ears import transcriber
 from live_screen.voice.mouth import Speaker, Voice
-from live_screen.voice.talk import CACHE, fetch
+from live_screen.voice.talk import CACHE, fetch, hearing
 
 ROOT = Path(__file__).resolve().parent.parent
 RATE = 16000
@@ -84,7 +84,7 @@ def trim(clip: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     voice = Voice(fetch("kokoro-v1.0.onnx"), fetch("voices-v1.0.bin"), "am_michael")
-    transcribe = Transcriber("base.en", str(CACHE))
+    transcribe = transcriber(hearing(), CACHE)  # the one it uses, so that it is downloaded by then
     modules, processes = [], []
     folder = tempfile.TemporaryDirectory()
     sent = Path(folder.name) / "sent"

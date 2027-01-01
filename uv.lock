@@ -609,8 +609,10 @@ dependencies = [
 [package.optional-dependencies]
 voice = [
     { name = "faster-whisper" },
+    { name = "huggingface-hub" },
     { name = "kokoro-onnx" },
     { name = "livekit" },
+    { name = "onnx-asr" },
 ]
 
 [package.dev-dependencies]
@@ -622,11 +624,13 @@ dev = [
 requires-dist = [
     { name = "anyio", specifier = ">=4.16.0" },
     { name = "faster-whisper", marker = "extra == 'voice'", specifier = ">=1.2.1" },
+    { name = "huggingface-hub", marker = "extra == 'voice'", specifier = ">=0.25" },
     { name = "jeepney", specifier = ">=0.9.0" },
     { name = "kokoro-onnx", marker = "extra == 'voice'", specifier = ">=0.6.1" },
     { name = "livekit", marker = "extra == 'voice'", specifier = ">=1.4.0" },
     { name = "mcp", specifier = "<2" },
     { name = "mss", specifier = ">=10.2.0" },
+    { name = "onnx-asr", marker = "extra == 'voice'", specifier = ">=0.14.0,<0.15" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "python-xlib", specifier = ">=0.33" },
 ]
@@ -760,6 +764,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/99/3a/ab02c902cb380d0b950eccda4f0b67ac4f66ba490c98756d38adc4b3ccb5/numpy-2.5.5-cp315-cp315t-win32.whl", hash = "sha256:b5d08742de581c9eb61102768ccca125a2982913de399611b56981a07278de74", size = 6344124, upload-time = "2026-11-15T21:32:22.058Z" },
     { url = "https://files.pythonhosted.org/packages/fd/49/b04b1f12231e6fbcf26fd5e7949f629530e11c46a6fcd91923f61b017243/numpy-2.5.5-cp315-cp315t-win_amd64.whl", hash = "sha256:410eab02c6718cb42d06ccbb8604659f3522d2ce06ae70cacd5042092659f5af", size = 12898288, upload-time = "2026-11-15T21:32:23.871Z" },
     { url = "https://files.pythonhosted.org/packages/36/7b/935a5896b0bd441c6dd6da81f39bc5ebf8d5da891b7dcff768e1e1c088b5/numpy-2.5.5-cp315-cp315t-win_arm64.whl", hash = "sha256:b6ecbc1ff292c6799067d8064a4dd35cd25ba9d1a24aa41dd635d701691a49b5", size = 10891314, upload-time = "2026-11-15T21:32:26.357Z" },
+]
+
+[[package]]
+name = "onnx-asr"
+version = "0.14.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a3/6d/2760e81bf94709d230469f7e1e80fb8aafeeb213d7749975fc14f10a6220/onnx_asr-0.14.0.tar.gz", hash = "sha256:92739a7e2d48e27443bfe8d6eb2d308e0beea842ee32baf342fa22c11921b5d0", size = 197761, upload-time = "2026-12-31T03:40:14.916Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/4f/b5b687b402677d905257f4bf316547f371bf288806779d074a72bf1062f9/onnx_asr-0.14.0-py3-none-any.whl", hash = "sha256:0441036e95fba0daaee9b2e647ef80f002c2da5da1fdd57f5de10bad2ac64100", size = 388585, upload-time = "2026-12-31T03:40:13.233Z" },
 ]
 
 [[package]]

@@ -9,10 +9,11 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 
-from .ears import CHUNK, RATE, Ended, Endpointer, SpeechDetector, Started, Transcriber, microphone
+from .ears import CHUNK, RATE, Ended, Endpointer, SpeechDetector, Started, microphone, transcriber
 from .echo import Room, find, is_echo, remove_echo
+from .live import LiveText, live_text
 from .mouth import Mouth, Sentences, Speaker, Voice
-from .talk import CACHE, ECHO, MOMENT, fetch, means_stop, unfinished
+from .talk import CACHE, ECHO, MOMENT, fetch, hearing, means_stop, unfinished
 
 LIMIT = 45  # seconds: Codex gives up on a tool after 60, and hearing the words takes some
 
@@ -27,12 +28,14 @@ class Chat:
         listen: Callable,  # opens the microphone, as chunks, for as long as a `with` lasts
         detect: Callable,
         echo: bool = True,  # could the microphone pick up what we say?
+        live: LiveText | None = None,  # shows the words while they are spoken
     ):
         self._transcribe = transcribe
         self._mouth = mouth
         self.listen = listen
         self._detect = detect
         self._echo = echo
+        self._live = live
         self.busy = threading.Lock()
 
     def talk(self, say: str, wait: float, cancelled: threading.Event) -> str:
@@ -51,6 +54,8 @@ class Chat:
                 return self._hear(itertools.chain([first], chunks), wait, say, cancelled)
         finally:
             self._mouth.stop()
+            if self._live:
+                self._live.clear()
             self.busy.release()
 
     def _say(self, text: str) -> None:
@@ -81,6 +86,8 @@ class Chat:
             last = length >= LIMIT or time.monotonic() >= deadline
             if last:
                 event = endpointer.flush() or event
+            if self._live:
+                self._live.hear(chunk, event)
             if isinstance(event, Started):
                 talking = True
                 cut = self._mouth.speaking  # were we still going?
@@ -97,6 +104,8 @@ class Chat:
                         break
                 else:
                     self._mouth.release()
+                    if self._live:
+                        self._live.clear()
             elif not talking and not self._mouth.speaking:
                 silence += step
                 if silence >= (MOMENT if words else wait):
@@ -117,13 +126,13 @@ class Chat:
         return means_stop(text) or not (self._echo and is_echo(text, speaking_then))
 
 
-def build(env=os.environ) -> Chat:
-    """With the real models and devices. Takes some seconds."""
+def build(show: Callable[[str, str], None], env=os.environ) -> Chat:
+    """With the real models and devices. Takes some seconds. `show` gets the live text."""
     source = find("sources", env.get("LIVE_SCREEN_MICROPHONE"))
     speaker = find("sinks", env.get("LIVE_SCREEN_SPEAKER"))
     headphones = env.get("LIVE_SCREEN_HEADPHONES") == "1"
     detector = SpeechDetector()
-    transcribe = Transcriber(env.get("LIVE_SCREEN_WHISPER", "base.en"), str(CACHE))
+    transcribe = transcriber(hearing(env), CACHE)
     voice = Voice(
         fetch("kokoro-v1.0.onnx"),
         fetch("voices-v1.0.bin"),
@@ -147,4 +156,5 @@ def build(env=os.environ) -> Chat:
                 room.close()
             chunks.close()
 
-    return Chat(transcribe, mouth, listen, detector, echo=not headphones)
+    live = live_text(env.get("LIVE_SCREEN_LIVE_TEXT"), show, CACHE)
+    return Chat(transcribe, mouth, listen, detector, echo=not headphones, live=live)

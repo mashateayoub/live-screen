@@ -424,6 +424,8 @@ SPOKEN = ["If you upload the video or point me to a local copy, I can play it."]
         ("keep looking for.", ["Did you want me to keep looking for a local copy of “Per La Vita”?"]),
         ("yes", ["Should I send it? Say yes to go ahead."]),
         ("if you upload a video or point me", SPOKEN),
+        ("Non-blocking.", ["The call is non-blocking."]),  # not the French no
+        ("non-empty list", ["It returns a non-empty list."]),
     ],
 )
 def test_its_own_words_are_recognised(heard, spoken):
@@ -439,6 +441,8 @@ def test_its_own_words_are_recognised(heard, spoken):
         ("Forget it, go to Spotify and play Per La Vita.", ["You can click “Per La Vita” to play it."]),
         ("No", ["Should I send it, yes or no?"]),  # never lose a refusal
         ("Stop.", ["Move the mouse to stop."]),
+        ("Non.", ["The call is non-blocking."]),
+        ("Non, pas ça.", ["Non, pas ça."]),
         ("Don't send it", ["I don't send it until you agree."]),
         ("Play the first video.", ["Do you want me to play the third video?"]),
         ("You can't play it here.", ["You can play it here."]),
@@ -611,7 +615,7 @@ def talk():
 
 
 def hear(conversation, text):
-    conversation.on(Started())
+    conversation.on(Started(None))
     conversation.on(Ended(text))
 
 
@@ -624,7 +628,7 @@ def test_talking_over_it_silences_it_at_once_and_asks_the_new_question(talk):
     talk.player.block = True
     hear(talk, "please wait")
     assert until(lambda: talk.player.played)
-    talk.on(Started())
+    talk.on(Started(None))
     assert talk.player.stopped.is_set()  # before anything has been transcribed
     talk.on(Ended("hello"))
     assert until(lambda: talk.brain.asked == ["please wait", "hello"])
@@ -725,7 +729,7 @@ def test_what_codex_did_not_get_yet_is_sent_with_what_follows(talk):
 
 def test_a_sentence_cut_in_two_is_asked_as_one(talk):
     hear(talk, "Go to Spotify and")
-    talk.on(Started())
+    talk.on(Started(None))
     time.sleep(0.05)
     assert talk.brain.asked == []
     talk.on(Ended("play the first song."))
@@ -743,9 +747,9 @@ def test_an_unfinished_sentence_is_given_a_moment(talk):
 
 
 def test_words_followed_by_a_noise_are_still_asked(talk):
-    talk.on(Started())
+    talk.on(Started(None))
     talk.on(Ended("hello."))
-    talk.on(Started())
+    talk.on(Started(None))
     talk.on(Ended(""))
     assert until(lambda: talk.brain.asked == ["hello."])
 

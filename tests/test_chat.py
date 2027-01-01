@@ -242,3 +242,30 @@ def test_slow_recognition_does_not_stretch_the_call(monkeypatch):
     made._transcribe = slow
     assert run(made) == "The user said nothing."
     assert len(calls) == 3
+
+
+class Live:
+    def __init__(self):
+        self.heard, self.cleared = [], 0
+
+    def hear(self, chunk, event):
+        self.heard.append(event)
+
+    def clear(self):
+        self.cleared += 1
+
+
+def test_live_text_follows_and_is_gone_when_the_call_ends():
+    live = Live()
+    made, _, room = chat([*quiet(1), *speech(1), *quiet(1)], {0.9: "Yes."}, live=live)
+    assert run(made, "Ready?") == 'The user said: "Yes."'
+    assert [type(e).__name__ for e in live.heard if e] == ["Started", "Ended"]
+    assert len(live.heard) == room.read
+    assert live.cleared == 1
+
+
+def test_live_text_of_a_noise_is_taken_away_at_once():
+    live = Live()
+    made, _, _ = chat([*speech(1, 0.8), *quiet(1), *speech(1), *quiet(1)], {0.9: "Yes."}, live=live)
+    run(made)
+    assert live.cleared == 2
