@@ -15,7 +15,6 @@ from live_screen.guard import (
     LISTENING,
     PAUSED,
     PAUSED_LISTENING,
-    SIZE,
     WATCHING,
     Guard,
     Paused,
